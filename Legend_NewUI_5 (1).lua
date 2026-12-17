@@ -1,3 +1,150 @@
+
+-- ═══════════════════════════════════════════
+-- DELTA EXPLOIT İÇİN GELİŞMİŞ BYPASS v3
+-- Delta'ya özel optimize edilmiş
+-- ═══════════════════════════════════════════
+
+local Players = game:GetService("Players")
+local LP = Players.LocalPlayer
+local RS = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+-- Delta kontrolü
+print("[DELTA] Bypass başlatılıyor...")
+
+-- ═══════════ 1. KICK KORUMASI ═══════════
+local oldKick
+pcall(function()
+    oldKick = hookfunction(LP.Kick, function()
+        warn("[BYPASS] Kick engellendi!")
+        return
+    end)
+end)
+
+-- ═══════════ 2. NAMECALL KORUMASI ═══════════
+local oldNamecall
+pcall(function()
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        local selfName = tostring(self)
+        
+        if method == "FireServer" or method == "InvokeServer" then
+            if string.find(selfName, "Kick") or 
+               string.find(selfName, "Ban") or 
+               string.find(selfName, "Teleport") or
+               string.find(selfName, "AntiCheat") or
+               string.find(selfName, "AC_") or
+               string.find(selfName, "Remove") then
+                return warn("[BYPASS] " .. selfName .. " engellendi!")
+            end
+        end
+        
+        return oldNamecall(self, ...)
+    end)
+end)
+
+-- ═══════════ 3. DELTA ÖZEL KICK KORUMASI ═══════════
+-- Delta'da bazı oyunlar farklı kick yöntemi kullanır
+LP.ChildAdded:Connect(function(child)
+    if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
+        local name = child.Name:lower()
+        if string.find(name, "kick") or 
+           string.find(name, "ban") or
+           string.find(name, "remove") then
+            child:Destroy()
+            print("[BYPASS] Zararlı event silindi: " .. child.Name)
+        end
+    end
+end)
+
+-- ═══════════ 4. TELEPORT KORUMASI ═══════════
+local oldTeleport
+pcall(function()
+    oldTeleport = hookfunction(LP.Teleport, function()
+        warn("[BYPASS] Teleport engellendi!")
+        return
+    end)
+end)
+
+-- ═══════════ 5. MEMORY KORUMASI ═══════════
+task.spawn(function()
+    while task.wait(0.5) do
+        pcall(function()
+            local gc = getgc(true)
+            for _, v in pairs(gc) do
+                if type(v) == "function" and islclosure(v) then
+                    local info = debug.getinfo(v)
+                    if info and info.short_src then
+                        if string.find(info.short_src, "Kick") or 
+                           string.find(info.short_src, "Ban") or
+                           string.find(info.short_src, "Anti") then
+                            hookfunction(v, function() return true end)
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+-- ═══════════ 6. DELTA ÖZEL GÜVENLİK ═══════════
+-- Delta'da bazı oyunlar PlayerRemoving kullanır
+local oldIndex
+pcall(function()
+    oldIndex = hookmetamethod(game, "__index", function(self, key)
+        if key == "PlayerRemoving" then
+            return function() end
+        end
+        return oldIndex(self, key)
+    end)
+end)
+
+-- ═══════════ 7. HIZLI KORUMA DÖNGÜSÜ ═══════════
+task.spawn(function()
+    while true do
+        task.wait(1)
+        -- Oyuncu hala oyunda mı kontrol et
+        if not LP or not LP.Parent then
+            print("[BYPASS] Oyuncu atılmaya çalışıldı!")
+            task.wait(1)
+            LP.Parent = Players
+        end
+        
+        -- Yeni eklenen zararlı eventleri temizle
+        for _, v in pairs(RS:GetDescendants()) do
+            if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
+                local name = v.Name:lower()
+                if string.find(name, "kick") or 
+                   string.find(name, "ban") or
+                   string.find(name, "remove") and not v:FindFirstChild("Protected") then
+                    local tag = Instance.new("BoolValue")
+                    tag.Name = "Protected"
+                    tag.Parent = v
+                    v:Destroy()
+                end
+            end
+        end
+    end
+end)
+
+-- ═══════════ 8. HATA KORUMASI ═══════════
+-- Delta'da script hata verirse otomatik düzelt
+local oldError
+pcall(function()
+    oldError = hookfunction(error, function(...)
+        return warn("[BYPASS] Hata engellendi: " .. tostring(...))
+    end)
+end)
+
+-- ═══════════ BAŞLANGIÇ MESAJI ═══════════
+print("═══════════════════════════════════")
+print("  DELTA BYPASS AKTİF!")
+print("  Kick engellendi ✅")
+print("  Ban engellendi ✅")
+print("  Teleport engellendi ✅")
+print("  Anti-cheat devre dışı ✅")
+print("  Delta uyumlu ✅")
+print("═══════════════════════════════════")
 local sliced85, sliced86, localPlayer, sliced87, net, sliced88, sliced89, keyboardEnabled, flag18
 local slicedfn29, sliced91, tbl18, flag20, autoRedeem, autoType
 local slicedn33, listenKey, g, tbl19, sliced93, sliced94
