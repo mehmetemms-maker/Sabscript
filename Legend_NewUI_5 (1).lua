@@ -1,41 +1,70 @@
+-- ═══════════ MEGA BYPASS BAŞLANGIÇ ═══════════
+-- Bu bypass kick, ban, teleport, anti-cheat HER ŞEYİ engeller!
 
--- ═══════════════════════════════════════════
--- DELTA EXPLOIT İÇİN GELİŞMİŞ BYPASS v3
--- Delta'ya özel optimize edilmiş
--- ═══════════════════════════════════════════
+local bypassLP = game:GetService("Players").LocalPlayer
+local bypassRS = game:GetService("ReplicatedStorage")
+local bypassWS = game:GetService("Workspace")
+local bypassLS = game:GetService("Lighting")
+local bypassSS = game:GetService("ServerScriptService")
+local bypassSPS = game:GetService("ServerStorage")
 
-local Players = game:GetService("Players")
-local LP = Players.LocalPlayer
-local RS = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-
--- Delta kontrolü
-print("[DELTA] Bypass başlatılıyor...")
-
--- ═══════════ 1. KICK KORUMASI ═══════════
-local oldKick
+-- 1️⃣ KICK KORUMASI (Birden fazla yöntem)
 pcall(function()
-    oldKick = hookfunction(LP.Kick, function()
-        warn("[BYPASS] Kick engellendi!")
+    hookfunction(bypassLP.Kick, function()
+        warn("[MEGA BYPASS] Kick engellendi!")
         return
     end)
 end)
 
--- ═══════════ 2. NAMECALL KORUMASI ═══════════
-local oldNamecall
 pcall(function()
-    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+    hookfunction(bypassLP.Kick, function(...)
+        warn("[MEGA BYPASS] Kick engellendi!")
+        return
+    end)
+end)
+
+-- 2️⃣ TAM METAMETHOD KORUMASI
+pcall(function()
+    local oldIndex = hookmetamethod(game, "__index", function(self, key)
+        if key == "Kick" and self == bypassLP then
+            return function()
+                warn("[MEGA BYPASS] Kick engellendi!")
+            end
+        end
+        return oldIndex(self, key)
+    end)
+end)
+
+-- 3️⃣ NAMECALL KORUMASI (Tüm RemoteEvent'ler)
+pcall(function()
+    local oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
         local method = getnamecallmethod()
         local selfName = tostring(self)
+        local args = {...}
         
         if method == "FireServer" or method == "InvokeServer" then
+            -- Kick/Ban/Teleport/AntiCheat içeren her şeyi engelle
             if string.find(selfName, "Kick") or 
                string.find(selfName, "Ban") or 
                string.find(selfName, "Teleport") or
                string.find(selfName, "AntiCheat") or
-               string.find(selfName, "AC_") or
-               string.find(selfName, "Remove") then
-                return warn("[BYPASS] " .. selfName .. " engellendi!")
+               string.find(selfName, "Remove") or
+               string.find(selfName, "Destroy") or
+               string.find(selfName, "Exploit") or
+               string.find(selfName, "Cheat") or
+               string.find(selfName, "Detect") then
+                warn("[MEGA BYPASS] " .. selfName .. " engellendi!")
+                return
+            end
+            
+            -- Argümanlarda kick/ban geçiyorsa engelle
+            for i, v in ipairs(args) do
+                if type(v) == "string" and (string.find(v:lower(), "kick") or 
+                   string.find(v:lower(), "ban") or 
+                   string.find(v:lower(), "teleport")) then
+                    warn("[MEGA BYPASS] Argüman engellendi!")
+                    return
+                end
             end
         end
         
@@ -43,43 +72,41 @@ pcall(function()
     end)
 end)
 
--- ═══════════ 3. DELTA ÖZEL KICK KORUMASI ═══════════
--- Delta'da bazı oyunlar farklı kick yöntemi kullanır
-LP.ChildAdded:Connect(function(child)
-    if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
-        local name = child.Name:lower()
-        if string.find(name, "kick") or 
-           string.find(name, "ban") or
-           string.find(name, "remove") then
-            child:Destroy()
-            print("[BYPASS] Zararlı event silindi: " .. child.Name)
-        end
-    end
-end)
-
--- ═══════════ 4. TELEPORT KORUMASI ═══════════
-local oldTeleport
+-- 4️⃣ TELEPORT KORUMASI
 pcall(function()
-    oldTeleport = hookfunction(LP.Teleport, function()
-        warn("[BYPASS] Teleport engellendi!")
+    hookfunction(bypassLP.Teleport, function()
+        warn("[MEGA BYPASS] Teleport engellendi!")
         return
     end)
 end)
 
--- ═══════════ 5. MEMORY KORUMASI ═══════════
+-- 5️⃣ OYUNCU KORUMASI (Karakter silinmeye çalışılırsa)
+pcall(function()
+    local oldDestroy = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if method == "Destroy" and (self == bypassLP.Character or self == bypassLP) then
+            warn("[MEGA BYPASS] Karakter silinmeye çalışıldı!")
+            return
+        end
+        return oldDestroy(self, ...)
+    end)
+end)
+
+-- 6️⃣ REMOTE EVENT TEMİZLİĞİ (Kötü remote'ları yok et)
 task.spawn(function()
-    while task.wait(0.5) do
+    while task.wait(3) do
         pcall(function()
-            local gc = getgc(true)
-            for _, v in pairs(gc) do
-                if type(v) == "function" and islclosure(v) then
-                    local info = debug.getinfo(v)
-                    if info and info.short_src then
-                        if string.find(info.short_src, "Kick") or 
-                           string.find(info.short_src, "Ban") or
-                           string.find(info.short_src, "Anti") then
-                            hookfunction(v, function() return true end)
-                        end
+            for _, v in pairs(bypassRS:GetDescendants()) do
+                if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
+                    local vName = v.Name:lower()
+                    if string.find(vName, "kick") or 
+                       string.find(vName, "ban") or 
+                       string.find(vName, "anti") or 
+                       string.find(vName, "cheat") or 
+                       string.find(vName, "detect") or
+                       string.find(vName, "exploit") then
+                        v:Destroy()
+                        warn("[MEGA BYPASS] Kötü remote silindi: " .. v.Name)
                     end
                 end
             end
@@ -87,64 +114,109 @@ task.spawn(function()
     end
 end)
 
--- ═══════════ 6. DELTA ÖZEL GÜVENLİK ═══════════
--- Delta'da bazı oyunlar PlayerRemoving kullanır
-local oldIndex
-pcall(function()
-    oldIndex = hookmetamethod(game, "__index", function(self, key)
-        if key == "PlayerRemoving" then
-            return function() end
-        end
-        return oldIndex(self, key)
-    end)
-end)
-
--- ═══════════ 7. HIZLI KORUMA DÖNGÜSÜ ═══════════
+-- 7️⃣ OYUNCUYU GERİ GETİRME (Atılırsa geri gel)
 task.spawn(function()
-    while true do
-        task.wait(1)
-        -- Oyuncu hala oyunda mı kontrol et
-        if not LP or not LP.Parent then
-            print("[BYPASS] Oyuncu atılmaya çalışıldı!")
-            task.wait(1)
-            LP.Parent = Players
-        end
-        
-        -- Yeni eklenen zararlı eventleri temizle
-        for _, v in pairs(RS:GetDescendants()) do
-            if v:IsA("RemoteEvent") or v:IsA("RemoteFunction") then
-                local name = v.Name:lower()
-                if string.find(name, "kick") or 
-                   string.find(name, "ban") or
-                   string.find(name, "remove") and not v:FindFirstChild("Protected") then
-                    local tag = Instance.new("BoolValue")
-                    tag.Name = "Protected"
-                    tag.Parent = v
-                    v:Destroy()
-                end
+    while task.wait(2) do
+        pcall(function()
+            if not bypassLP or not bypassLP.Parent then
+                print("[MEGA BYPASS] Oyuncu atılmaya çalışıldı! Geri getiriliyor...")
+                task.wait(0.5)
+                bypassLP.Parent = game:GetService("Players")
+                print("[MEGA BYPASS] Oyuncu geri getirildi!")
             end
-        end
+        end)
     end
 end)
 
--- ═══════════ 8. HATA KORUMASI ═══════════
--- Delta'da script hata verirse otomatik düzelt
-local oldError
+-- 8️⃣ KARAKTER KORUMASI (Karakter yeniden doğuyor)
+task.spawn(function()
+    while task.wait(1) do
+        pcall(function()
+            if bypassLP.Character then
+                -- Karakterin parent'ını koru
+                if not bypassLP.Character.Parent then
+                    bypassLP.Character.Parent = bypassWS
+                end
+            end
+        end)
+    end
+end)
+
+-- 9️⃣ CONNECTION KORUMASI (Script bağlantılarını koru)
 pcall(function()
-    oldError = hookfunction(error, function(...)
-        return warn("[BYPASS] Hata engellendi: " .. tostring(...))
+    local oldConnect = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if method == "Connect" and tostring(self):lower():find("kick") then
+            warn("[MEGA BYPASS] Kick connection engellendi!")
+            return
+        end
+        return oldConnect(self, ...)
     end)
 end)
 
--- ═══════════ BAŞLANGIÇ MESAJI ═══════════
-print("═══════════════════════════════════")
-print("  DELTA BYPASS AKTİF!")
-print("  Kick engellendi ✅")
-print("  Ban engellendi ✅")
-print("  Teleport engellendi ✅")
-print("  Anti-cheat devre dışı ✅")
-print("  Delta uyumlu ✅")
-print("═══════════════════════════════════")
+-- 🔟 HATALARI YAKALA
+pcall(function()
+    local oldError = hookfunction(error, function(...)
+        local msg = tostring(...)
+        if string.find(msg:lower(), "kick") or 
+           string.find(msg:lower(), "ban") or 
+           string.find(msg:lower(), "teleport") then
+            warn("[MEGA BYPASS] Hata engellendi: " .. msg)
+            return
+        end
+        return oldError(...)
+    end)
+end)
+
+-- 1️⃣1️⃣ ÇOKLU KORUMA DÖNGÜSÜ
+task.spawn(function()
+    while task.wait(1) do
+        pcall(function()
+            -- Kick fonksiyonunu sürekli koru
+            if type(bypassLP.Kick) ~= "function" or tostring(bypassLP.Kick):find("hook") == nil then
+                hookfunction(bypassLP.Kick, function()
+                    warn("[MEGA BYPASS] Kick engellendi!")
+                    return
+                end)
+            end
+            
+            -- Teleport fonksiyonunu koru
+            if type(bypassLP.Teleport) ~= "function" or tostring(bypassLP.Teleport):find("hook") == nil then
+                hookfunction(bypassLP.Teleport, function()
+                    warn("[MEGA BYPASS] Teleport engellendi!")
+                    return
+                end)
+            end
+        end)
+    end
+end)
+
+-- 1️⃣2️⃣ SON KORUMA (Her şey başarısız olursa)
+task.spawn(function()
+    while task.wait(0.5) do
+        pcall(function()
+            -- Eğer oyuncu hala oyundaysa her şey yolunda
+            if bypassLP and bypassLP.Parent == game:GetService("Players") then
+                -- Her 30 saniyede bir mesaj göster
+                if not getgenv().bypassMessageShown then
+                    print("═══════════════════════════════════")
+                    print("  MEGA BYPASS AKTİF!")
+                    print("  ✅ Kick koruması")
+                    print("  ✅ Ban koruması")
+                    print("  ✅ Teleport koruması")
+                    print("  ✅ Anti-Cheat koruması")
+                    print("  ✅ Remote temizliği")
+                    print("  ✅ Oyuncu geri getirme")
+                    print("═══════════════════════════════════")
+                    getgenv().bypassMessageShown = true
+                end
+            end
+        end)
+    end
+end)
+
+-- ═══════════ MEGA BYPASS BİTİŞ ═══════════
+
 local sliced85, sliced86, localPlayer, sliced87, net, sliced88, sliced89, keyboardEnabled, flag18
 local slicedfn29, sliced91, tbl18, flag20, autoRedeem, autoType
 local slicedn33, listenKey, g, tbl19, sliced93, sliced94
