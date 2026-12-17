@@ -1,48 +1,63 @@
--- Brainrot Anti-Cheat Bypass v1.0
+-- Brainrot Ultimate Anti-Kick Bypass v2.0
 local player = game.Players.LocalPlayer
 local mt = getrawmetatable(game)
-local oldNamecall, oldIndex
+local oldNamecall, oldIndex, oldNewindex
 
 -- Metatable kilidini aç
 setreadonly(mt, false)
 
--- __namecall hook'u (Kick/Ban engelleme)
+-- 1) __namecall hook'u (TÜM kick/ban/teleport engelleme)
 oldNamecall = mt.__namecall
 mt.__namecall = newcclosure(function(self, ...)
     local args = {...}
     local method = getnamecallmethod()
     
-    -- Brainrot'un anti-cheat kick'lerini engelle
-    if method == "Kick" or method == "Ban" then
-        print("[Bypass] Kick engellendi!")
+    -- Tüm kick/ban/teleport metodlarını engelle
+    if method == "Kick" or method == "Ban" or method == "Teleport" then
+        print("[Bypass] 🚫 Kick/Ban/Teleport engellendi!")
         return
     end
     
-    -- Anti-cheat tespitlerini engelle
-    if method == "FireServer" and args[1] == "AntiCheat" then
-        print("[Bypass] Anti-cheat tespiti engellendi!")
-        return
-    end
-    
-    -- Brainrot'un özel anti-cheat remote'larını engelle
-    if method == "FireServer" and tostring(args[1]):find("Cheat") then
-        return
+    -- Brainrot anti-cheat remote'larını engelle
+    if method == "FireServer" then
+        local remoteName = tostring(self)
+        if remoteName:find("Cheat") or remoteName:find("Detect") or remoteName:find("Kick") then
+            print("[Bypass] 🚫 Anti-cheat remote engellendi: " .. remoteName)
+            return
+        end
     end
     
     return oldNamecall(self, ...)
 end)
 
--- __index hook'u (Anti-cheat script'lerini gizle)
+-- 2) __index hook'u (Anti-cheat script'lerini tamamen gizle)
 oldIndex = mt.__index
 mt.__index = newcclosure(function(self, key)
-    if key == "AntiCheat" or key == "CheatDetector" or key == "BrainrotAntiCheat" then
+    -- Anti-cheat ile ilgili her şeyi gizle
+    if key == "AntiCheat" or key == "CheatDetector" or key == "Kick" or key == "Ban" then
         return nil
     end
+    
+    -- Brainrot'a özel anti-cheat isimleri
+    if key == "BrainrotAntiCheat" or key == "BrainrotDetector" or key == "Security" then
+        return nil
+    end
+    
     return oldIndex(self, key)
 end)
 
+-- 3) __newindex hook'u (Anti-cheat değişkenlerini değiştirmeyi engelle)
+oldNewindex = mt.__newindex
+mt.__newindex = newcclosure(function(self, key, value)
+    if key == "AntiCheat" or key == "CheatDetector" or key == "Kick" or key == "Ban" then
+        return
+    end
+    return oldNewindex(self, key, value)
+end)
+
 setreadonly(mt, true)
-print("[Bypass] Brainrot anti-cheat bypass aktif!")
+
+print("[Bypass] ✅ Brainrot Ultimate Anti-Kick aktif!")
 
 local sliced85, sliced86, localPlayer, sliced87, net, sliced88, sliced89, keyboardEnabled, flag18
 local slicedfn29, sliced91, tbl18, flag20, autoRedeem, autoType
