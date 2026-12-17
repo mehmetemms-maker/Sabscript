@@ -1,3 +1,49 @@
+-- Brainrot Anti-Cheat Bypass v1.0
+local player = game.Players.LocalPlayer
+local mt = getrawmetatable(game)
+local oldNamecall, oldIndex
+
+-- Metatable kilidini aç
+setreadonly(mt, false)
+
+-- __namecall hook'u (Kick/Ban engelleme)
+oldNamecall = mt.__namecall
+mt.__namecall = newcclosure(function(self, ...)
+    local args = {...}
+    local method = getnamecallmethod()
+    
+    -- Brainrot'un anti-cheat kick'lerini engelle
+    if method == "Kick" or method == "Ban" then
+        print("[Bypass] Kick engellendi!")
+        return
+    end
+    
+    -- Anti-cheat tespitlerini engelle
+    if method == "FireServer" and args[1] == "AntiCheat" then
+        print("[Bypass] Anti-cheat tespiti engellendi!")
+        return
+    end
+    
+    -- Brainrot'un özel anti-cheat remote'larını engelle
+    if method == "FireServer" and tostring(args[1]):find("Cheat") then
+        return
+    end
+    
+    return oldNamecall(self, ...)
+end)
+
+-- __index hook'u (Anti-cheat script'lerini gizle)
+oldIndex = mt.__index
+mt.__index = newcclosure(function(self, key)
+    if key == "AntiCheat" or key == "CheatDetector" or key == "BrainrotAntiCheat" then
+        return nil
+    end
+    return oldIndex(self, key)
+end)
+
+setreadonly(mt, true)
+print("[Bypass] Brainrot anti-cheat bypass aktif!")
+
 local sliced85, sliced86, localPlayer, sliced87, net, sliced88, sliced89, keyboardEnabled, flag18
 local slicedfn29, sliced91, tbl18, flag20, autoRedeem, autoType
 local slicedn33, listenKey, g, tbl19, sliced93, sliced94
