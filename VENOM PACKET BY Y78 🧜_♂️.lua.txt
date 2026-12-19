@@ -1,0 +1,1522 @@
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+local MIN_V, MAX_V = 1000, 200000
+local DEFAULT_VALUE = 50000
+local DEFAULT_PACKET_KEY = Enum.KeyCode.M
+local DEFAULT_CFRAME_KEY = Enum.KeyCode.S
+local CFG_PATH = "VenomPacketLagger_cfg.json"
+
+-- ── FORMAT: 30000 -> "3.000", 34890 -> "3.489"
+local function fmtPower(n)
+    n = math.floor(n or 0)
+    local divided = math.floor(n / 10)
+    local ds = tostring(divided)
+    if #ds <= 3 then
+        return ds
+    else
+        local front = ds:sub(1, #ds - 3)
+        local back  = ds:sub(#ds - 2)
+        return front .. "." .. back
+    end
+end
+
+-- ── PARSE formatted back to raw number (e.g. "3.000" -> 30000)
+local function parseFmt(txt)
+    local clean = tostring(txt or ""):gsub("[^%d%.]", "")
+    local parts = {}
+    for p in clean:gmatch("[^%.]+") do parts[#parts+1] = p end
+    if #parts == 2 then
+        local combined = parts[1] .. parts[2]
+        return (tonumber(combined) or (DEFAULT_VALUE / 10)) * 10
+    elseif #parts == 1 then
+        return tonumber(parts[1]) or DEFAULT_VALUE
+    end
+    return DEFAULT_VALUE
+end
+
+local Event
+do
+    local ok, net = pcall(function()
+        local pkgs = ReplicatedStorage:WaitForChild("Packages", 5)
+        return pkgs and pkgs:WaitForChild("Net", 5)
+    end)
+    if ok and net then
+        local kids = net:GetChildren()
+        Event = kids[6]
+    end
+end
+
+local function readCfg()
+    local ok, raw = pcall(function()
+        if isfile and isfile(CFG_PATH) then return readfile(CFG_PATH) end
+        return nil
+    end)
+    if ok and type(raw) == "string" and raw ~= "" then
+        local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok2 and type(data) == "table" then return data end
+    end
+    return {}
+end
+
+local cfg = readCfg()
+
+local function saveCfg(key, val)
+    cfg[key] = val
+    local ok, encoded = pcall(function() return HttpService:JSONEncode(cfg) end)
+    if ok and type(encoded) == "string" and type(writefile) == "function" then
+        pcall(writefile, CFG_PATH, encoded)
+    end
+end
+
+local initValue = math.clamp(tonumber(cfg.value) or DEFAULT_VALUE, MIN_V, MAX_V)
+local initPos = UDim2.new(0.5, -145, 0.22, 0)
+if type(cfg.pos) == "table" and #cfg.pos == 4 then
+    initPos = UDim2.new(cfg.pos[1], cfg.pos[2], cfg.pos[3], cfg.pos[4])
+end
+
+local function deserializeBind(raw, defaultKeyCode)
+    if type(raw) == "string" and raw ~= "" then
+        local kind, name = raw:match("^(%a+):(.+)$")
+        if kind == "KeyCode" and Enum.KeyCode[name] then
+            return {kind="KeyCode", value=Enum.KeyCode[name], name=name}
+        elseif kind == "UserInputType" and Enum.UserInputType[name] then
+            return {kind="UserInputType", value=Enum.UserInputType[name], name=name}
+        elseif Enum.KeyCode[raw] then
+            return {kind="KeyCode", value=Enum.KeyCode[raw], name=raw}
+        end
+    end
+    return {kind="KeyCode", value=defaultKeyCode, name=defaultKeyCode.Name}
+end
+
+local function serializeBind(bind)
+    return bind.kind .. ":" .. bind.name
+end
+
+local function sameBind(bind, input)
+    if not bind then return false end
+    if bind.kind == "KeyCode" then return input.KeyCode == bind.value end
+    if bind.kind == "UserInputType" then return input.UserInputType == bind.value end
+    return false
+end
+
+local fallbackPacket = (cfg.keybind and Enum.KeyCode[cfg.keybind]) or DEFAULT_PACKET_KEY
+local bindPacket = deserializeBind(cfg.bindPacket or cfg.keybindPacket, fallbackPacket)
+local bindCFrame = deserializeBind(cfg.bindCFrame or cfg.keybindCFrame, DEFAULT_CFRAME_KEY)
+
+local locked          = cfg.locked == true
+local cframeStuds     = math.clamp(tonumber(cfg.cframeStuds) or 8, 0.1, 100)
+local cframeDelay     = math.clamp(tonumber(cfg.cframeDelay) or 0.1, 0.01, 5)
+local loadedCFrame    = cfg.cframeOn == true
+local loadedAutoReset = cfg.autoResetOn == true
+local uiScale         = math.clamp(tonumber(cfg.uiScale) or 1, 0.55, 1.25)
+local menuWidth       = math.clamp(tonumber(cfg.menuWidth) or 290, 220, 450)
+local accentHue       = tonumber(cfg.accentHue) or 0.78
+local bgAlpha         = math.clamp(tonumber(cfg.bgAlpha) or 0.18, 0, 0.95)
+local selectedBgIdx   = tonumber(cfg.selectedBgIdx) or 0
+
+local selectedPlatform = cfg.selectedPlatform or "PC"
+local selectedCategory = "MAIN"
+
+local function makeAccent(h)
+    return Color3.fromHSV(h, 0.72, 0.95)
+end
+local ACCENT      = makeAccent(accentHue)
+local ACCENT_DIM  = Color3.fromHSV(accentHue, 0.55, 0.55)
+local BG          = Color3.fromRGB(8, 6, 12)
+local SURFACE     = Color3.fromRGB(18, 14, 26)
+local SURFACE2    = Color3.fromRGB(28, 22, 40)
+local TEXT        = Color3.fromRGB(245, 240, 255)
+local MUTED       = Color3.fromRGB(160, 145, 190)
+local OFF_COL     = Color3.fromRGB(40, 32, 55)
+local GREEN       = Color3.fromRGB(80, 220, 120)
+local GREEN_TEXT  = Color3.fromRGB(8, 20, 10)
+local RED_ACCENT  = Color3.fromRGB(235, 70, 90)
+
+local function New(class, props)
+    local obj = Instance.new(class)
+    for k, v in pairs(props or {}) do obj[k] = v end
+    return obj
+end
+
+local function round(obj, r)
+    New("UICorner", {CornerRadius=UDim.new(0, r or 10), Parent=obj})
+end
+
+local function stroke(obj, col, th, tr)
+    return New("UIStroke", {
+        Color = col or ACCENT,
+        Thickness = th or 1.2,
+        Transparency = tr or 0.25,
+        Parent = obj,
+    })
+end
+
+local function animTween(obj, props, duration, style, dir)
+    if not obj or not obj.Parent then return end
+    local ti = TweenInfo.new(
+        duration or 0.22,
+        style or Enum.EasingStyle.Quint,
+        dir or Enum.EasingDirection.Out
+    )
+    local tw = TweenService:Create(obj, ti, props)
+    tw:Play()
+    return tw
+end
+
+local function addPressAnim(btn, pressScale)
+    if not btn then return end
+    local sc = New("UIScale", {Scale = 1, Parent = btn})
+    local targetPress = pressScale or 0.95
+    btn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            animTween(sc, {Scale = targetPress}, 0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        end
+    end)
+    btn.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            animTween(sc, {Scale = 1}, 0.16, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        end
+    end)
+    btn.MouseEnter:Connect(function()
+        animTween(sc, {Scale = 1.02}, 0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    end)
+    btn.MouseLeave:Connect(function()
+        animTween(sc, {Scale = 1}, 0.14, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    end)
+    return sc
+end
+
+local function getParent()
+    local ok, hui = pcall(function() return gethui and gethui() end)
+    if ok and hui then return hui end
+    local ok2 = pcall(function() return CoreGui.Name end)
+    if ok2 then return CoreGui end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+-- ══════════════════════════════════════════════════════
+--  MAIN WINDOW
+-- ══════════════════════════════════════════════════════
+local gui = New("ScreenGui", {
+    Name = "VenomPacketLagger",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    DisplayOrder = 2147483000,
+})
+
+local BASE_TOP_H     = 38
+local PLATFORM_H     = 38
+local CAT_H          = 34
+local CONTENT_H      = 274
+
+local function getTopBarHeight()
+    return BASE_TOP_H
+end
+
+local function getTotalHeight()
+    return getTopBarHeight() + PLATFORM_H + CAT_H + CONTENT_H
+end
+
+local window = New("Frame", {
+    Name = "Main",
+    Position = initPos,
+    Size = UDim2.fromOffset(menuWidth, getTotalHeight()),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+    BorderSizePixel = 0,
+    Active = true,
+    ClipsDescendants = true,
+    Parent = gui,
+})
+round(window, 16)
+stroke(window, Color3.fromRGB(55, 45, 75), 1.4, 0.15)
+
+local scaleObj = New("UIScale", {Scale = uiScale, Parent = window})
+
+local glow = New("Frame", {
+    Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1,
+    ZIndex = 0,
+    Parent = window,
+})
+round(glow, 16)
+New("UIStroke", {
+    Color = ACCENT,
+    Thickness = 2.5,
+    Transparency = 0.82,
+    Parent = glow,
+})
+
+-- ── BG IMAGE ─────────────────────────────────────────
+local bgImageIds = {
+    "rbxassetid://76919939351114",
+    "rbxassetid://76046175460604",
+    "rbxassetid://77904401104823",
+    "rbxassetid://108091638034308",
+}
+
+local bgImage = New("ImageLabel", {
+    Name = "BgImage",
+    Size = UDim2.fromScale(1, 1),
+    Position = UDim2.fromOffset(0, 0),
+    BackgroundTransparency = 1,
+    Image = (selectedBgIdx >= 1 and bgImageIds[selectedBgIdx]) or "",
+    ScaleType = Enum.ScaleType.Crop,
+    ImageTransparency = selectedBgIdx >= 1 and bgAlpha or 1,
+    ZIndex = 1,
+    Parent = window,
+})
+round(bgImage, 16)
+
+local function applyBg(idx)
+    selectedBgIdx = idx
+    if idx >= 1 and bgImageIds[idx] then
+        bgImage.Image = bgImageIds[idx]
+        animTween(bgImage, {ImageTransparency = bgAlpha}, 0.25)
+    else
+        animTween(bgImage, {ImageTransparency = 1}, 0.2)
+        task.delay(0.21, function()
+            if selectedBgIdx == 0 then bgImage.Image = "" end
+        end)
+    end
+    saveCfg("selectedBgIdx", idx)
+end
+
+-- ══════════════════════════════════════════════════════
+--  TOP BAR: VENOM PACKET LAGGER HEADER + MINIMIZE + LOCK
+-- ══════════════════════════════════════════════════════
+local topBar = New("Frame", {
+    Name = "TopBar",
+    Size = UDim2.new(1, 0, 0, getTopBarHeight()),
+    Position = UDim2.fromOffset(0, 0),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = window,
+})
+round(topBar, 16)
+
+New("Frame", {
+    Size = UDim2.new(1, 0, 0, 10),
+    Position = UDim2.new(0, 0, 1, -10),
+    BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+    BorderSizePixel = 0,
+    ZIndex = 5,
+    Parent = topBar,
+})
+
+local titleLabel = New("TextLabel", {
+    Name = "TitleLabel",
+    AnchorPoint = Vector2.new(0, 0.5),
+    Position = UDim2.new(0, 42, 0.5, 0),
+    Size = UDim2.new(1, -84, 1, 0),
+    BackgroundTransparency = 1,
+    Text = "VENOM PACKET LAGGER",
+    Font = Enum.Font.GothamBlack,
+    TextSize = 13,
+    TextColor3 = TEXT,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 8,
+    Parent = topBar,
+})
+
+-- Minimize / collapse button (left)
+local minimized = false
+local minimizeBtn = New("TextButton", {
+    AnchorPoint = Vector2.new(0, 0.5),
+    Position = UDim2.new(0, 8, 0.5, 0),
+    Size = UDim2.fromOffset(26, 26),
+    BackgroundColor3 = SURFACE2,
+    Text = "−",
+    TextSize = 17,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = TEXT,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 9,
+    Parent = topBar,
+})
+round(minimizeBtn, 7)
+addPressAnim(minimizeBtn, 0.9)
+
+-- Lock button (right)
+local lockButton = New("TextButton", {
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -8, 0.5, 0),
+    Size = UDim2.fromOffset(26, 26),
+    BackgroundColor3 = locked and OFF_COL or SURFACE2,
+    Text = locked and "🔒" or "🔓",
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = TEXT,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 9,
+    Parent = topBar,
+})
+round(lockButton, 7)
+addPressAnim(lockButton, 0.9)
+
+-- Separator line under topBar
+local sepLine = New("Frame", {
+    Name = "Separator",
+    Position = UDim2.fromOffset(0, getTopBarHeight()),
+    Size = UDim2.new(1, 0, 0, 1),
+    BackgroundColor3 = Color3.fromRGB(35, 35, 42),
+    BorderSizePixel = 0,
+    BackgroundTransparency = 0.2,
+    ZIndex = 7,
+    Parent = window,
+})
+
+-- ══════════════════════════════════════════════════════
+--  MINIMIZED QUICK PACKET LAGGER BAR
+-- ══════════════════════════════════════════════════════
+local miniPacketBar = New("Frame", {
+    Name = "MiniPacketBar",
+    Position = UDim2.fromOffset(8, 42),
+    Size = UDim2.new(1, -16, 0, 32),
+    BackgroundColor3 = Color3.fromRGB(16, 13, 24),
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 10,
+    Parent = window,
+})
+round(miniPacketBar, 10)
+stroke(miniPacketBar, ACCENT_DIM, 1, 0.25)
+
+local miniPacketBtn = New("TextButton", {
+    Name = "MiniPacketBtn",
+    Size = UDim2.fromScale(1, 1),
+    BackgroundColor3 = SURFACE2,
+    Text = "VENOM PACKET LAGGER: OFF",
+    TextSize = 11,
+    Font = Enum.Font.GothamBlack,
+    TextColor3 = ACCENT,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 11,
+    Parent = miniPacketBar,
+})
+round(miniPacketBtn, 10)
+addPressAnim(miniPacketBtn, 0.96)
+
+-- ══════════════════════════════════════════════════════
+--  PLATFORM SELECTOR: PC / MOBILE
+-- ══════════════════════════════════════════════════════
+local platformRow = New("Frame", {
+    Name = "PlatformRow",
+    Position = UDim2.fromOffset(0, getTopBarHeight() + 1),
+    Size = UDim2.new(1, 0, 0, PLATFORM_H),
+    BackgroundTransparency = 1,
+    ZIndex = 5,
+    Parent = window,
+})
+
+local platPC = New("TextButton", {
+    Position = UDim2.new(0, 10, 0.5, -13),
+    Size = UDim2.new(0.5, -14, 0, 26),
+    BackgroundColor3 = selectedPlatform == "PC" and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+    Text = "PC",
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = selectedPlatform == "PC" and Color3.fromRGB(10, 10, 12) or MUTED,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = platformRow,
+})
+round(platPC, 8)
+addPressAnim(platPC, 0.95)
+
+local platMOB = New("TextButton", {
+    Position = UDim2.new(0.5, 4, 0.5, -13),
+    Size = UDim2.new(0.5, -14, 0, 26),
+    BackgroundColor3 = selectedPlatform == "MOBILE" and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+    Text = "MOBILE",
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = selectedPlatform == "MOBILE" and Color3.fromRGB(10, 10, 12) or MUTED,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = platformRow,
+})
+round(platMOB, 8)
+addPressAnim(platMOB, 0.95)
+
+local function setPlatform(p)
+    selectedPlatform = p
+    animTween(platPC, {
+        BackgroundColor3 = p == "PC" and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+        TextColor3 = p == "PC" and Color3.fromRGB(10, 10, 12) or MUTED,
+    }, 0.18)
+    animTween(platMOB, {
+        BackgroundColor3 = p == "MOBILE" and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+        TextColor3 = p == "MOBILE" and Color3.fromRGB(10, 10, 12) or MUTED,
+    }, 0.18)
+    saveCfg("selectedPlatform", p)
+end
+
+platPC.Activated:Connect(function() setPlatform("PC") end)
+platMOB.Activated:Connect(function() setPlatform("MOBILE") end)
+
+-- ══════════════════════════════════════════════════════
+--  CATEGORY SELECTOR: MAIN / SETTINGS
+-- ══════════════════════════════════════════════════════
+local catRow = New("Frame", {
+    Name = "CategoryRow",
+    Position = UDim2.fromOffset(0, getTopBarHeight() + 1 + PLATFORM_H),
+    Size = UDim2.new(1, 0, 0, CAT_H),
+    BackgroundTransparency = 1,
+    ZIndex = 5,
+    Parent = window,
+})
+
+local catMAIN = New("TextButton", {
+    Position = UDim2.new(0, 10, 0.5, -11),
+    Size = UDim2.new(0.5, -14, 0, 22),
+    BackgroundColor3 = Color3.fromRGB(245, 245, 248),
+    Text = "MAIN",
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Color3.fromRGB(10, 10, 12),
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = catRow,
+})
+round(catMAIN, 8)
+addPressAnim(catMAIN, 0.95)
+
+local catSETTING = New("TextButton", {
+    Position = UDim2.new(0.5, 4, 0.5, -11),
+    Size = UDim2.new(0.5, -14, 0, 22),
+    BackgroundColor3 = Color3.fromRGB(22, 22, 26),
+    Text = "SETTINGS",
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = MUTED,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = catRow,
+})
+round(catSETTING, 8)
+addPressAnim(catSETTING, 0.95)
+
+local function getBodyStartY()
+    return getTopBarHeight() + 1 + PLATFORM_H + CAT_H
+end
+
+-- ══════════════════════════════════════════════════════
+--  MAIN PANEL (category = MAIN)
+-- ══════════════════════════════════════════════════════
+local mainPanel = New("Frame", {
+    Name = "MainPanel",
+    Position = UDim2.fromOffset(0, getBodyStartY()),
+    Size = UDim2.new(1, 0, 0, CONTENT_H),
+    BackgroundTransparency = 1,
+    Visible = true,
+    ZIndex = 3,
+    Parent = window,
+})
+
+-- ── BIG TOGGLE BUTTON ───────────────────────────────
+local on = false
+
+local mainToggle = New("TextButton", {
+    Name = "MainToggle",
+    Position = UDim2.new(0, 10, 0, 6),
+    Size = UDim2.new(1, -20, 0, 50),
+    BackgroundColor3 = SURFACE2,
+    Text = "OFF",
+    TextSize = 22,
+    Font = Enum.Font.GothamBlack,
+    TextColor3 = ACCENT,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+round(mainToggle, 16)
+stroke(mainToggle, Color3.fromRGB(255, 255, 255), 1.1, 0.45)
+addPressAnim(mainToggle, 0.96)
+
+local mainOrbit = New("UIStroke", {
+    Color = Color3.fromRGB(80, 160, 255),
+    Thickness = 2.5,
+    Transparency = 0,
+    Parent = mainToggle,
+})
+
+local alive = true
+task.spawn(function()
+    local t = 0
+    while alive do
+        t = t + 0.05
+        mainOrbit.Transparency = 0.3 + 0.3 * math.sin(t * 3)
+        mainOrbit.Thickness = 2 + 1.5 * math.abs(math.sin(t * 2))
+        task.wait(0.03)
+    end
+end)
+
+-- ── VENOM POWER BOX ─────────────────────────────────
+local powerBox = New("Frame", {
+    Name = "PowerBox",
+    Position = UDim2.new(0, 10, 0, 62),
+    Size = UDim2.new(1, -20, 0, 38),
+    BackgroundColor3 = Color3.fromRGB(14, 11, 20),
+    BorderSizePixel = 0,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+round(powerBox, 12)
+stroke(powerBox, ACCENT_DIM, 1.1, 0.25)
+
+local powerLabel = New("TextLabel", {
+    Position = UDim2.new(0, 14, 0, 0),
+    Size = UDim2.new(0.6, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text = "VENOM POWER",
+    Font = Enum.Font.GothamBold,
+    TextSize = 12,
+    TextColor3 = TEXT,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 5,
+    Parent = powerBox,
+})
+
+local packetValue = initValue
+local powerValueBox = New("TextBox", {
+    AnchorPoint = Vector2.new(1, 0.5),
+    Position = UDim2.new(1, -10, 0.5, 0),
+    Size = UDim2.fromOffset(80, 26),
+    BackgroundColor3 = SURFACE,
+    Text = fmtPower(initValue),
+    Font = Enum.Font.GothamBold,
+    TextSize = 13,
+    TextColor3 = ACCENT,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    ClearTextOnFocus = false,
+    BorderSizePixel = 0,
+    ZIndex = 6,
+    Parent = powerBox,
+})
+round(powerValueBox, 8)
+
+-- ── PRESET POWER BUTTONS: 1K 10K 25K 50K ───────────
+local presets = {1000, 10000, 25000, 50000}
+local presetLabels = {"1K", "10K", "25K", "50K"}
+local presetRow = New("Frame", {
+    Name = "PresetRow",
+    Position = UDim2.new(0, 10, 0, 106),
+    Size = UDim2.new(1, -20, 0, 32),
+    BackgroundTransparency = 1,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+
+local presetBtns = {}
+local presetGap = 4
+
+local function refreshPresetLayout()
+    local curW = window.Size.X.Offset
+    local presetW = math.max(24, (curW - 20 - presetGap * 3) / 4)
+    for i, pb in ipairs(presetBtns) do
+        local px = (i - 1) * (presetW + presetGap)
+        pb.Position = UDim2.fromOffset(px, 0)
+        pb.Size = UDim2.fromOffset(presetW, 32)
+    end
+end
+
+for i, label in ipairs(presetLabels) do
+    local pb = New("TextButton", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.fromOffset(50, 32),
+        BackgroundColor3 = SURFACE2,
+        Text = label,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = TEXT,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+        Parent = presetRow,
+    })
+    round(pb, 10)
+    stroke(pb, ACCENT_DIM, 0.9, 0.3)
+    addPressAnim(pb, 0.94)
+    presetBtns[i] = pb
+end
+refreshPresetLayout()
+
+-- ── KEYBIND + STATUS ROW ─────────────────────────────
+New("TextLabel", {
+    Position = UDim2.new(0, 10, 0, 144),
+    Size = UDim2.fromOffset(60, 14),
+    BackgroundTransparency = 1,
+    Text = "KEYBIND",
+    Font = Enum.Font.Gotham,
+    TextSize = 10,
+    TextColor3 = MUTED,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+
+local keybindPacketBtn = New("TextButton", {
+    Position = UDim2.new(0, 10, 0, 160),
+    Size = UDim2.fromOffset(80, 30),
+    BackgroundColor3 = SURFACE,
+    Text = bindPacket.name,
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = TEXT,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 5,
+    Parent = mainPanel,
+})
+round(keybindPacketBtn, 9)
+stroke(keybindPacketBtn, ACCENT_DIM, 1, 0.25)
+addPressAnim(keybindPacketBtn, 0.94)
+
+New("TextLabel", {
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -10, 0, 144),
+    Size = UDim2.fromOffset(120, 14),
+    BackgroundTransparency = 1,
+    Text = "STATUS",
+    Font = Enum.Font.Gotham,
+    TextSize = 10,
+    TextColor3 = MUTED,
+    TextXAlignment = Enum.TextXAlignment.Right,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+
+local statusBadge = New("TextLabel", {
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, -10, 0, 160),
+    Size = UDim2.fromOffset(100, 30),
+    BackgroundColor3 = SURFACE,
+    Text = "● INACTIVE",
+    Font = Enum.Font.GothamBold,
+    TextSize = 11,
+    TextColor3 = MUTED,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    BorderSizePixel = 0,
+    ZIndex = 5,
+    Parent = mainPanel,
+})
+round(statusBadge, 9)
+stroke(statusBadge, ACCENT_DIM, 1, 0.25)
+
+local function updateStatus(active)
+    if active then
+        statusBadge.Text = "● ACTIVE"
+        animTween(statusBadge, {
+            TextColor3 = GREEN,
+            BackgroundColor3 = Color3.fromRGB(14, 30, 18),
+        }, 0.2)
+    else
+        statusBadge.Text = "● INACTIVE"
+        animTween(statusBadge, {
+            TextColor3 = MUTED,
+            BackgroundColor3 = SURFACE,
+        }, 0.2)
+    end
+end
+
+-- ── BG SELECTOR SECTION ─────────────────────────────
+New("Frame", {
+    Name = "BgSep",
+    Position = UDim2.new(0, 10, 0, 198),
+    Size = UDim2.new(1, -20, 0, 1),
+    BackgroundColor3 = ACCENT,
+    BackgroundTransparency = 0.6,
+    BorderSizePixel = 0,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+
+New("TextLabel", {
+    BackgroundTransparency = 1,
+    Position = UDim2.new(0, 10, 0, 204),
+    Size = UDim2.fromOffset(90, 12),
+    Text = "BACKGROUND",
+    Font = Enum.Font.Gotham,
+    TextSize = 9,
+    TextColor3 = MUTED,
+    ZIndex = 4,
+    Parent = mainPanel,
+})
+
+local bgThumbSize = 42
+local bgThumbGap  = 8
+local bgThumbButtons = {}
+local bgThumbStartY = 220
+
+for i, imgId in ipairs(bgImageIds) do
+    local tx = 10 + (i - 1) * (bgThumbSize + bgThumbGap)
+    local thumb = New("ImageButton", {
+        Position = UDim2.fromOffset(tx, bgThumbStartY),
+        Size = UDim2.fromOffset(bgThumbSize, bgThumbSize),
+        BackgroundColor3 = Color3.fromRGB(20, 15, 30),
+        Image = imgId,
+        ScaleType = Enum.ScaleType.Crop,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+        ZIndex = 6,
+        Parent = mainPanel,
+    })
+    round(thumb, 8)
+    addPressAnim(thumb, 0.92)
+    local sel = New("UIStroke", {
+        Color = (selectedBgIdx == i) and ACCENT or Color3.fromRGB(80, 70, 100),
+        Thickness = (selectedBgIdx == i) and 2.2 or 1,
+        Transparency = (selectedBgIdx == i) and 0 or 0.5,
+        Parent = thumb,
+    })
+    bgThumbButtons[i] = {btn = thumb, selStroke = sel}
+end
+
+local function refreshBgThumbStrokes()
+    for i, entry in ipairs(bgThumbButtons) do
+        local isSel = (selectedBgIdx == i)
+        animTween(entry.selStroke, {
+            Color = isSel and ACCENT or Color3.fromRGB(80, 70, 100),
+            Thickness = isSel and 2.2 or 1,
+            Transparency = isSel and 0 or 0.5,
+        }, 0.18)
+    end
+end
+
+for i, entry in ipairs(bgThumbButtons) do
+    entry.btn.Activated:Connect(function()
+        if selectedBgIdx == i then applyBg(0) else applyBg(i) end
+        refreshBgThumbStrokes()
+    end)
+end
+
+-- ══════════════════════════════════════════════════════
+--  SETTINGS PANEL (ONLY: MENU SIZE, PHOTO PARLAKLIK, AUTO RESET)
+-- ══════════════════════════════════════════════════════
+local settingPanel = New("ScrollingFrame", {
+    Name = "SettingPanel",
+    Position = UDim2.fromOffset(0, getBodyStartY()),
+    Size = UDim2.new(1, 0, 0, CONTENT_H),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = ACCENT,
+    CanvasSize = UDim2.fromOffset(0, 210),
+    Visible = false,
+    ZIndex = 3,
+    Parent = window,
+})
+
+local function makeSettingRow(labelText, yPos, valText)
+    New("TextLabel", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(14, yPos),
+        Size = UDim2.new(1, -28, 0, 13),
+        Text = labelText,
+        Font = Enum.Font.GothamBold,
+        TextSize = 10,
+        TextColor3 = ACCENT,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 4,
+        Parent = settingPanel,
+    })
+    local row = New("Frame", {
+        Position = UDim2.fromOffset(14, yPos + 15),
+        Size = UDim2.new(1, -28, 0, 30),
+        BackgroundColor3 = Color3.fromRGB(14, 11, 20),
+        BorderSizePixel = 0,
+        ZIndex = 4,
+        Parent = settingPanel,
+    })
+    round(row, 10)
+    stroke(row, ACCENT_DIM, 1, 0.25)
+
+    local mb = New("TextButton", {
+        Position = UDim2.fromOffset(6, 4),
+        Size = UDim2.fromOffset(28, 22),
+        BackgroundColor3 = SURFACE2,
+        Text = "−",
+        TextSize = 16,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = TEXT,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+        Parent = row,
+    })
+    round(mb, 7)
+    addPressAnim(mb, 0.9)
+
+    local pb = New("TextButton", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -6, 0, 4),
+        Size = UDim2.fromOffset(28, 22),
+        BackgroundColor3 = SURFACE2,
+        Text = "+",
+        TextSize = 16,
+        Font = Enum.Font.GothamBold,
+        TextColor3 = TEXT,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+        Parent = row,
+    })
+    round(pb, 7)
+    addPressAnim(pb, 0.9)
+
+    local vl = New("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.fromOffset(110, 22),
+        BackgroundTransparency = 1,
+        Text = valText,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        TextColor3 = TEXT,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 5,
+        Parent = row,
+    })
+    return mb, pb, vl
+end
+
+-- 1) MENU SIZE
+local sizeMinus, sizePlus, sizePctLabel = makeSettingRow(
+    "MENU SIZE",
+    8,
+    math.floor(uiScale * 100) .. "%"
+)
+
+-- 2) PHOTO PARLAKLIK
+local bgAlphaMinus, bgAlphaPlus, bgAlphaLabel = makeSettingRow(
+    "PHOTO PARLAKLIK",
+    62,
+    math.floor((1 - bgAlpha) * 100) .. "%"
+)
+
+-- 3) AUTO RESET
+local autoResetOn = false
+local resetCooldown = false
+local RESET_COOLDOWN_SEC = 1.5
+local autoResetConn = nil
+
+New("TextLabel", {
+    BackgroundTransparency = 1,
+    Position = UDim2.fromOffset(14, 116),
+    Size = UDim2.new(1, -28, 0, 14),
+    Text = "AUTO RESET",
+    Font = Enum.Font.GothamBold,
+    TextSize = 10,
+    TextColor3 = ACCENT,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    ZIndex = 4,
+    Parent = settingPanel,
+})
+
+local autoResetBtn = New("TextButton", {
+    Name = "AutoResetFromDie",
+    Position = UDim2.fromOffset(14, 134),
+    Size = UDim2.new(1, -28, 0, 36),
+    BackgroundColor3 = SURFACE2,
+    Text = "AUTO RESET  ·  OFF",
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    TextColor3 = MUTED,
+    AutoButtonColor = false,
+    BorderSizePixel = 0,
+    ZIndex = 5,
+    Parent = settingPanel,
+})
+round(autoResetBtn, 10)
+stroke(autoResetBtn, ACCENT_DIM, 1.1, 0.25)
+addPressAnim(autoResetBtn, 0.96)
+
+-- ══════════════════════════════════════════════════════
+--  CATEGORY SWITCH LOGIC (WITH ANIMATION)
+-- ══════════════════════════════════════════════════════
+local function setCategory(cat)
+    selectedCategory = cat
+    local isMain = cat == "MAIN"
+
+    animTween(catMAIN, {
+        BackgroundColor3 = isMain and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+        TextColor3 = isMain and Color3.fromRGB(10, 10, 12) or MUTED,
+    }, 0.18)
+    animTween(catSETTING, {
+        BackgroundColor3 = not isMain and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(22, 22, 26),
+        TextColor3 = not isMain and Color3.fromRGB(10, 10, 12) or MUTED,
+    }, 0.18)
+
+    if isMain then
+        settingPanel.Visible = false
+        mainPanel.Visible = true
+        mainPanel.Position = UDim2.fromOffset(-16, getBodyStartY())
+        animTween(mainPanel, {Position = UDim2.fromOffset(0, getBodyStartY())}, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    else
+        mainPanel.Visible = false
+        settingPanel.Visible = true
+        settingPanel.Position = UDim2.fromOffset(16, getBodyStartY())
+        animTween(settingPanel, {Position = UDim2.fromOffset(0, getBodyStartY())}, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    end
+end
+
+catMAIN.Activated:Connect(function() setCategory("MAIN") end)
+catSETTING.Activated:Connect(function() setCategory("SETTING") end)
+
+-- ══════════════════════════════════════════════════════
+--  LOGIC: FIRE SERVER / PACKET
+-- ══════════════════════════════════════════════════════
+local fireserving = false
+local fireThread  = nil
+local listeningTarget = nil
+local listenConn      = nil
+local ignoreInputUntil = 0
+local globalConns = {}
+
+local function readValue()
+    local raw = parseFmt(powerValueBox.Text)
+    raw = math.clamp(math.floor(raw or packetValue or DEFAULT_VALUE), MIN_V, MAX_V)
+    packetValue = raw
+    powerValueBox.Text = fmtPower(raw)
+    return raw
+end
+
+local function stopFireServer()
+    fireserving = false
+    if fireThread then pcall(task.cancel, fireThread); fireThread = nil end
+end
+
+local packetPayload = table.create(initValue, function() end)
+
+local function startFireServer()
+    if fireserving or not alive then return end
+    if not Event then return end
+    fireserving = true
+    if not packetPayload then
+        packetPayload = table.create(packetValue, function() end)
+    end
+    local acc = 0
+    fireThread = task.spawn(function()
+        while fireserving and alive do
+            local cur = packetPayload
+            acc = acc + 1.4
+            local fires = math.floor(acc)
+            acc = acc - fires
+            for _ = 1, fires do pcall(function() Event:FireServer(cur) end) end
+            task.wait(0.01)
+        end
+    end)
+end
+
+local function paintMain()
+    mainToggle.Text = on and "ON" or "OFF"
+    animTween(mainToggle, {
+        BackgroundColor3 = on and GREEN or SURFACE2,
+        TextColor3 = on and GREEN_TEXT or ACCENT,
+    }, 0.2)
+
+    miniPacketBtn.Text = on and "VENOM PACKET LAGGER: ON" or "VENOM PACKET LAGGER: OFF"
+    animTween(miniPacketBtn, {
+        BackgroundColor3 = on and GREEN or SURFACE2,
+        TextColor3 = on and GREEN_TEXT or ACCENT,
+    }, 0.2)
+
+    updateStatus(on)
+end
+
+local function setOn(v)
+    on = v and true or false
+    if on then
+        readValue()
+        packetPayload = table.create(packetValue, function() end)
+        if Event then startFireServer() end
+    else
+        stopFireServer()
+    end
+    paintMain()
+end
+
+-- ══════════════════════════════════════════════════════
+--  CFRAME FORWARD TP
+-- ══════════════════════════════════════════════════════
+local cframeEnabled = false
+local cframeRunId = 0
+
+local function getCharacter()
+    return LocalPlayer.Character
+end
+
+local function getHRP()
+    local char = getCharacter()
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getCharParts()
+    local char = getCharacter()
+    if not char then return nil, nil end
+    return char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopCFrame()
+    cframeEnabled = false
+end
+
+local function startCFrame()
+    if cframeEnabled or not alive then return end
+    cframeEnabled = true
+    cframeRunId += 1
+    local rid = cframeRunId
+    task.spawn(function()
+        while cframeEnabled and cframeRunId == rid and alive do
+            if on and loadedCFrame then
+                local h, r = getCharParts()
+                if h and r and h.Health > 0 then
+                    r.CFrame = r.CFrame + (r.CFrame.LookVector * cframeStuds)
+                end
+            end
+            task.wait(cframeDelay)
+        end
+    end)
+end
+
+-- ══════════════════════════════════════════════════════
+--  AUTO RESET
+-- ══════════════════════════════════════════════════════
+local function paintAutoResetBtn()
+    local txt = autoResetOn and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+    autoResetBtn.Text = txt
+    animTween(autoResetBtn, {
+        BackgroundColor3 = autoResetOn and GREEN or SURFACE2,
+        TextColor3 = autoResetOn and GREEN_TEXT or MUTED,
+    }, 0.2)
+end
+
+local function performReset()
+    if resetCooldown then return end
+    resetCooldown = true
+
+    local origColor = autoResetBtn.BackgroundColor3
+    local origTextColor = autoResetBtn.TextColor3
+    autoResetBtn.BackgroundColor3 = RED_ACCENT
+    autoResetBtn.TextColor3 = TEXT
+    autoResetBtn.BackgroundTransparency = 0
+    autoResetBtn.TextStrokeTransparency = 1
+    autoResetBtn.Text = "INSTA RESET!"
+
+    local char = getCharacter()
+    if not char then
+        resetCooldown = false
+        autoResetBtn.Text = autoResetOn and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetBtn.BackgroundTransparency = 0
+        autoResetBtn.TextStrokeTransparency = 1
+        autoResetBtn.BackgroundColor3 = origColor
+        autoResetBtn.TextColor3 = origTextColor
+        return
+    end
+
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local hrp = getHRP()
+    if not hrp then
+        resetCooldown = false
+        autoResetBtn.Text = autoResetOn and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetBtn.BackgroundTransparency = 0
+        autoResetBtn.TextStrokeTransparency = 1
+        autoResetBtn.BackgroundColor3 = origColor
+        autoResetBtn.TextColor3 = origTextColor
+        return
+    end
+
+    local cam = Workspace.CurrentCamera
+    if cam then
+        cam.CameraType = Enum.CameraType.Scriptable
+        cam.CFrame = CFrame.new(-337.938599, -0.585044861, 106.739204, 
+            0.133411571, -0.379638135, 0.915465117,
+            0, 0.923722506, 0.383062422,
+            -0.991060734, -0.0511049591, 0.123235278)
+        cam.Focus = CFrame.new(-349.381927, -5.37332535, 105.198761,
+            1, 0, 0, 0, 1, 0, 0, 0, 1)
+
+        task.delay(0.1, function()
+            if cam then
+                cam.CameraType = Enum.CameraType.Custom
+                cam.CameraSubject = hum
+            end
+        end)
+    end
+
+    if hum then
+        hum.BreakJointsOnDeath = true
+        hum.PlatformStand = true
+        hum:ChangeState(Enum.HumanoidStateType.Physics)
+    end
+
+    hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
+    hrp.AssemblyLinearVelocity = Vector3.new(0, 1000000, 0)
+
+    task.delay(RESET_COOLDOWN_SEC, function()
+        resetCooldown = false
+        autoResetBtn.Text = autoResetOn and "AUTO RESET  ·  ON" or "AUTO RESET  ·  OFF"
+        autoResetBtn.BackgroundTransparency = 0
+        autoResetBtn.TextStrokeTransparency = 1
+        paintAutoResetBtn()
+    end)
+end
+
+local function bindAutoResetCharacter(char)
+    if autoResetConn then
+        pcall(function() autoResetConn:Disconnect() end)
+        autoResetConn = nil
+    end
+    if not autoResetOn or not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+    if not hum or not autoResetOn then return end
+
+    if hum.Health > 0 and hum.Health < 10 then
+        performReset()
+    end
+
+    autoResetConn = hum.HealthChanged:Connect(function(hp)
+        if autoResetOn and hp > 0 and hp < 10 then
+            performReset()
+        end
+    end)
+end
+
+local function setAutoReset(state)
+    autoResetOn = state and true or false
+    if autoResetOn then
+        bindAutoResetCharacter(LocalPlayer.Character)
+    else
+        if autoResetConn then
+            pcall(function() autoResetConn:Disconnect() end)
+            autoResetConn = nil
+        end
+    end
+    paintAutoResetBtn()
+    saveCfg("autoResetOn", autoResetOn)
+end
+
+autoResetBtn.Activated:Connect(function()
+    setAutoReset(not autoResetOn)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  KEYBIND SYSTEM
+-- ══════════════════════════════════════════════════════
+local function stopListening()
+    listeningTarget = nil
+    if listenConn then listenConn:Disconnect(); listenConn = nil end
+    keybindPacketBtn.Text = bindPacket.name
+    animTween(keybindPacketBtn, {
+        BackgroundColor3 = SURFACE,
+        TextColor3 = TEXT,
+    }, 0.18)
+end
+
+local function extractBind(input)
+    if input.KeyCode ~= Enum.KeyCode.Unknown then
+        return {kind="KeyCode", value=input.KeyCode, name=input.KeyCode.Name}
+    end
+    local ut = input.UserInputType
+    if ut == Enum.UserInputType.MouseButton3 or ut == Enum.UserInputType.MouseButton4 or ut == Enum.UserInputType.MouseButton5 then
+        return {kind="UserInputType", value=ut, name=ut.Name}
+    end
+    return nil
+end
+
+local function startListening(target, btn)
+    if listeningTarget == target then stopListening() return end
+    stopListening()
+    listeningTarget = target
+    ignoreInputUntil = os.clock() + 0.05
+    btn.Text = "..."
+    animTween(btn, {
+        BackgroundColor3 = ACCENT,
+        TextColor3 = GREEN_TEXT,
+    }, 0.15)
+    listenConn = UserInputService.InputBegan:Connect(function(input)
+        if listeningTarget ~= target then return end
+        if os.clock() < ignoreInputUntil then return end
+        if input.KeyCode == Enum.KeyCode.Escape then stopListening() return end
+        local nb = extractBind(input)
+        if not nb then return end
+        if target == "packet" then
+            bindPacket = nb
+            saveCfg("bindPacket", serializeBind(nb))
+        end
+        ignoreInputUntil = os.clock() + 0.08
+        stopListening()
+    end)
+end
+
+keybindPacketBtn.Activated:Connect(function()
+    startListening("packet", keybindPacketBtn)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  PRESET BUTTON CONNECTIONS
+-- ══════════════════════════════════════════════════════
+for i, pb in ipairs(presetBtns) do
+    pb.Activated:Connect(function()
+        packetValue = presets[i]
+        powerValueBox.Text = fmtPower(presets[i])
+        packetPayload = table.create(presets[i], function() end)
+        saveCfg("value", presets[i])
+        for j, ob in ipairs(presetBtns) do
+            animTween(ob, {
+                BackgroundColor3 = j == i and ACCENT or SURFACE2,
+                TextColor3 = j == i and GREEN_TEXT or TEXT,
+            }, 0.16)
+        end
+    end)
+end
+
+powerValueBox.FocusLost:Connect(function()
+    readValue()
+    packetPayload = table.create(packetValue, function() end)
+    saveCfg("value", packetValue)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  MAIN TOGGLE & MINI PACKET TOGGLE
+-- ══════════════════════════════════════════════════════
+mainToggle.Activated:Connect(function()
+    if listeningTarget then stopListening() end
+    setOn(not on)
+end)
+
+miniPacketBtn.Activated:Connect(function()
+    if listeningTarget then stopListening() end
+    setOn(not on)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  LAYOUT SYNC & MINIMIZE ANIMATION
+-- ══════════════════════════════════════════════════════
+local function syncLayout(animated)
+    local topH = getTopBarHeight()
+    local bodyY = topH + 1 + PLATFORM_H + CAT_H
+    local totalH = minimized and (topH + 40) or getTotalHeight()
+
+    if animated then
+        animTween(topBar, {Size = UDim2.new(1, 0, 0, topH)}, 0.2)
+        animTween(sepLine, {Position = UDim2.fromOffset(0, topH)}, 0.2)
+        animTween(platformRow, {Position = UDim2.fromOffset(0, topH + 1)}, 0.2)
+        animTween(catRow, {Position = UDim2.fromOffset(0, topH + 1 + PLATFORM_H)}, 0.2)
+        animTween(mainPanel, {Position = UDim2.fromOffset(0, bodyY)}, 0.2)
+        animTween(settingPanel, {Position = UDim2.fromOffset(0, bodyY)}, 0.2)
+        animTween(miniPacketBar, {Position = UDim2.fromOffset(8, topH + 4)}, 0.2)
+        animTween(window, {Size = UDim2.fromOffset(menuWidth, totalH)}, 0.22)
+    else
+        topBar.Size = UDim2.new(1, 0, 0, topH)
+        sepLine.Position = UDim2.fromOffset(0, topH)
+        platformRow.Position = UDim2.fromOffset(0, topH + 1)
+        catRow.Position = UDim2.fromOffset(0, topH + 1 + PLATFORM_H)
+        mainPanel.Position = UDim2.fromOffset(0, bodyY)
+        settingPanel.Position = UDim2.fromOffset(0, bodyY)
+        miniPacketBar.Position = UDim2.fromOffset(8, topH + 4)
+        window.Size = UDim2.fromOffset(menuWidth, totalH)
+    end
+
+    refreshPresetLayout()
+end
+
+local function setMinimized(state)
+    minimized = state and true or false
+    minimizeBtn.Text = minimized and "□" or "−"
+    if minimized then
+        platformRow.Visible = false
+        catRow.Visible = false
+        mainPanel.Visible = false
+        settingPanel.Visible = false
+        miniPacketBar.Visible = true
+        miniPacketBar.Position = UDim2.fromOffset(8, getTopBarHeight() + 10)
+        animTween(miniPacketBar, {Position = UDim2.fromOffset(8, getTopBarHeight() + 4)}, 0.2)
+        animTween(window, {Size = UDim2.fromOffset(menuWidth, getTopBarHeight() + 40)}, 0.22)
+    else
+        miniPacketBar.Visible = false
+        platformRow.Visible = true
+        catRow.Visible = true
+        setCategory(selectedCategory)
+        animTween(window, {Size = UDim2.fromOffset(menuWidth, getTotalHeight())}, 0.22)
+    end
+end
+
+minimizeBtn.Activated:Connect(function()
+    setMinimized(not minimized)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  SETTINGS PANEL CONTROLS (MENU SIZE & PHOTO PARLAKLIK)
+-- ══════════════════════════════════════════════════════
+local function bumpScale(delta)
+    uiScale = math.clamp(uiScale + delta, 0.55, 1.25)
+    animTween(scaleObj, {Scale = uiScale}, 0.16)
+    sizePctLabel.Text = math.floor(uiScale * 100) .. "%"
+    saveCfg("uiScale", uiScale)
+end
+
+sizeMinus.Activated:Connect(function() bumpScale(-0.05) end)
+sizePlus.Activated:Connect(function() bumpScale(0.05) end)
+
+local function bumpBgAlpha(delta)
+    local vis = math.clamp((1 - bgAlpha) + delta, 0, 1)
+    bgAlpha = 1 - vis
+    if selectedBgIdx >= 1 then
+        animTween(bgImage, {ImageTransparency = bgAlpha}, 0.16)
+    end
+    bgAlphaLabel.Text = math.floor(vis * 100) .. "%"
+    saveCfg("bgAlpha", bgAlpha)
+end
+
+bgAlphaMinus.Activated:Connect(function() bumpBgAlpha(-0.05) end)
+bgAlphaPlus.Activated:Connect(function() bumpBgAlpha(0.05) end)
+
+-- ══════════════════════════════════════════════════════
+--  LOCK BUTTON
+-- ══════════════════════════════════════════════════════
+lockButton.Activated:Connect(function()
+    locked = not locked
+    lockButton.Text = locked and "🔒" or "🔓"
+    animTween(lockButton, {
+        BackgroundColor3 = locked and OFF_COL or SURFACE2,
+    }, 0.18)
+    saveCfg("locked", locked)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  GLOBAL INPUT (keybind toggle)
+-- ══════════════════════════════════════════════════════
+local packetKbCooldown = false
+globalConns[#globalConns+1] = UserInputService.InputBegan:Connect(function(input)
+    if listeningTarget then return end
+    if os.clock() < ignoreInputUntil then return end
+    if UserInputService:GetFocusedTextBox() then return end
+    if sameBind(bindPacket, input) and not packetKbCooldown then
+        packetKbCooldown = true
+        setOn(not on)
+        task.delay(0.18, function() packetKbCooldown = false end)
+    end
+end)
+
+-- ══════════════════════════════════════════════════════
+--  DRAG (SMOOTH + SURÜŞDÜRÜLƏ BİLİNƏN)
+-- ══════════════════════════════════════════════════════
+do
+    local dragging, dragInput, dragStart, startPos
+    topBar.InputBegan:Connect(function(input)
+        if locked then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos  = window.Position
+            dragInput = input
+        end
+    end)
+    topBar.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    globalConns[#globalConns+1] = UserInputService.InputChanged:Connect(function(input)
+        if dragging and not locked and dragInput and input == dragInput then
+            local d = input.Position - dragStart
+            local targetPos = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y
+            )
+            animTween(window, {Position = targetPos}, 0.06, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+        end
+    end)
+    globalConns[#globalConns+1] = UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            if dragging and not locked then
+                saveCfg("pos", {window.Position.X.Scale, window.Position.X.Offset, window.Position.Y.Scale, window.Position.Y.Offset})
+            end
+            dragging = false
+        end
+    end)
+end
+
+-- ══════════════════════════════════════════════════════
+--  CHARACTER RESPAWN
+-- ══════════════════════════════════════════════════════
+globalConns[#globalConns+1] = LocalPlayer.CharacterAdded:Connect(function(character)
+    if autoResetOn then
+        task.wait(0.1)
+        bindAutoResetCharacter(character)
+    end
+end)
+
+-- ══════════════════════════════════════════════════════
+--  CLEANUP
+-- ══════════════════════════════════════════════════════
+local function cleanup()
+    alive = false
+    stopFireServer()
+    stopCFrame()
+    stopListening()
+    if autoResetConn then pcall(function() autoResetConn:Disconnect() end); autoResetConn = nil end
+    for _, c in ipairs(globalConns) do pcall(function() c:Disconnect() end) end
+    table.clear(globalConns)
+    pcall(function() gui:Destroy() end)
+end
+
+gui.AncestryChanged:Connect(function(_, parent)
+    if not parent then cleanup() end
+end)
+
+-- ══════════════════════════════════════════════════════
+--  INIT & OPEN ANIMATION
+-- ══════════════════════════════════════════════════════
+syncLayout(false)
+setCategory("MAIN")
+paintMain()
+paintAutoResetBtn()
+if loadedCFrame then startCFrame() end
+if loadedAutoReset then setAutoReset(true) end
+
+local function saveAll()
+    cfg.value            = packetValue
+    cfg.pos              = {window.Position.X.Scale, window.Position.X.Offset, window.Position.Y.Scale, window.Position.Y.Offset}
+    cfg.locked           = locked
+    cfg.cframeStuds      = cframeStuds
+    cfg.cframeDelay      = cframeDelay
+    cfg.cframeOn         = loadedCFrame
+    cfg.autoResetOn      = autoResetOn
+    cfg.uiScale          = uiScale
+    cfg.menuWidth        = menuWidth
+    cfg.accentHue        = accentHue
+    cfg.selectedBgIdx    = selectedBgIdx
+    cfg.bgAlpha          = bgAlpha
+    cfg.selectedPlatform = selectedPlatform
+    cfg.bindPacket       = serializeBind(bindPacket)
+    cfg.bindCFrame       = serializeBind(bindCFrame)
+    local ok, encoded = pcall(function() return HttpService:JSONEncode(cfg) end)
+    if ok and type(encoded) == "string" and type(writefile) == "function" then
+        pcall(writefile, CFG_PATH, encoded)
+    end
+end
+saveAll()
+
+gui.Parent = getParent()
+
+-- Giriş animasiyası
+local targetScale = uiScale
+scaleObj.Scale = math.max(0.35, targetScale * 0.85)
+animTween(scaleObj, {Scale = targetScale}, 0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
