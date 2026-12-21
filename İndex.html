@@ -1,1 +1,99 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LOADER</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#070b14;color:white;
+ font-family:Arial,sans-serif;
+ display:flex;justify-content:center;
+ align-items:center;min-height:100vh;
+ padding:20px
+}
+.container{
+ width:100%;max-width:500px;
+ background:#101827;border:1px solid #164e91;
+ border-radius:18px;padding:28px;
+ box-shadow:0 0 35px #0066ff22
+}
+h1{text-align:center;color:#1685ff;font-size:38px}
+p{text-align:center;color:#9baec9}
+label{display:block;margin:20px 0 8px}
+input{
+ width:100%;padding:14px;
+ background:#080f1d;border:1px solid #24558c;
+ border-radius:9px;color:white;font-size:15px
+}
+button{
+ width:100%;padding:14px;margin-top:14px;
+ background:#087bff;color:white;border:0;
+ border-radius:9px;font-weight:bold;font-size:15px
+}
+button:hover{background:#0056c9}
+.output{
+ margin-top:20px;background:#080f1d;
+ padding:14px;border-radius:9px;
+ overflow-wrap:anywhere;color:#62aaff;
+ font-size:13px
+}
+a{color:#42a5ff}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>LOADER</h1>
+<p>Lua Script Link Generator</p>
+
+<label>Dosya adı</label>
+<input id="filename" placeholder="script.lua">
+
+<button onclick="generate()">Loadstring Oluştur</button>
+
+<div class="output" id="result">
+Loadstring burada görünecek.
+</div>
+
+<button onclick="copyCode()">Kodu Kopyala</button>
+
+<p>
+<a href="https://github.com/mehmetemms-maker/Sabscript/upload/main" target="_blank">
+GitHub'a Lua Dosyası Yükle
+</a>
+</p>
+</div>
+
+<script>
+let finalCode = "";
+
+function generate(){
+ let name = document.getElementById("filename").value.trim();
+
+ if(!name){
+  alert("Dosya adını yaz!");
+  return;
+ }
+
+ let url = "https://raw.githubusercontent.com/mehmetemms-maker/Sabscript/refs/heads/main/" +
+ name.split("/").map(encodeURIComponent).join("/");
+
+ finalCode = 'loadstring(game:HttpGet("' + url + '"))()';
+
+ document.getElementById("result").textContent = finalCode;
+}
+
+function copyCode(){
+ if(!finalCode){
+  alert("Önce Loadstring oluştur!");
+  return;
+ }
+
+ navigator.clipboard.writeText(finalCode);
+ alert("Loadstring kopyalandı!");
+}
+</script>
+</body>
+</html>
 
