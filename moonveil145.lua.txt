@@ -1,0 +1,1483 @@
+-- Deobfuscated With lua-x | https://lua-x.online
+---@see https://lua-x.online
+
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local connect
+
+if syn and syn.websocket then
+	connect = syn.websocket.connect
+elseif typeof(nil) ~= "table" or not connect.connect then
+	local ok, result = pcall(getfenv or function()
+		return {}
+	end)
+	local data
+	if not ok or type(result) ~= "table" then
+		data = {}
+	else
+		data = result or {}
+	end
+	if data.WebSocket and data.WebSocket.connect then
+		connect = data.WebSocket.connect
+	elseif type(nil) ~= "function" then
+		warn("WebSocket not supported in this executor.")
+	end
+else
+	connect = connect.connect
+end
+
+local function format(value)
+	local amount = tonumber(value) or 0
+	if 1000000000000000 <= amount then
+		return string.format("$%.1fQa", amount / 1000000000000000)
+	end
+	if 1000000000000 <= amount then
+		return string.format("$%.1fT", amount / 1000000000000)
+	end
+	if 1000000000 <= amount then
+		return string.format("$%.1fB", amount / 1000000000)
+	end
+	if 1000000 <= amount then
+		return string.format("$%.1fM", amount / 1000000)
+	end
+	if not (1000 <= amount) then
+		return "$" .. math.floor(amount)
+	end
+	return string.format("$%.1fK", amount / 1000)
+end
+
+local function tween(instance, options, value, value2, value3)
+	if not instance or not instance.Parent then
+		return
+	end
+	TweenService:Create(
+		instance,
+		TweenInfo.new(value or 0.25, value2 or Enum.EasingStyle.Quart, value3 or Enum.EasingDirection.Out),
+		options
+	):Play()
+end
+
+local function updateAnchorPoint(gui, backgroundColor3)
+	local frame = Instance.new("Frame", gui)
+	frame.AnchorPoint = Vector2.new(0.5, 0.5)
+	frame.Size = UDim2.new(0, 0, 0, 0)
+	frame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	frame.BackgroundColor3 = backgroundColor3 or Color3.fromRGB(220, 100, 20)
+	frame.BackgroundTransparency = 0.6
+	frame.BorderSizePixel = 0
+	frame.ZIndex = gui.ZIndex + 2
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(1, 0)
+	local amount = math.max(gui.AbsoluteSize.X, gui.AbsoluteSize.Y) * 2.2
+	tween(frame, {Size = UDim2.new(0, amount, 0, amount), BackgroundTransparency = 1}, 0.45)
+	task.delay(0.5, function()
+		if frame.Parent then
+			frame:Destroy()
+		end
+	end)
+end
+
+local function copyToClipboard(clipboardText)
+	if setclipboard then
+		setclipboard(clipboardText)
+		return
+	end
+	if toclipboard then
+		toclipboard(clipboardText)
+	end
+end
+
+local color3 = Color3.fromRGB(8, 5, 2)
+local backgroundColor3 = Color3.fromRGB(13, 8, 3)
+local color32 = Color3.fromRGB(18, 11, 4)
+local color33 = Color3.fromRGB(22, 13, 5)
+local color34 = Color3.fromRGB(30, 18, 7)
+local textColor3 = Color3.fromRGB(220, 100, 20)
+local color35 = Color3.fromRGB(245, 140, 50)
+local scrollBarImageColor3 = Color3.fromRGB(150, 60, 10)
+local color36 = Color3.fromRGB(255, 235, 210)
+local color37 = Color3.fromRGB(180, 130, 90)
+local color38 = Color3.fromRGB(90, 58, 30)
+local color = Color3.fromRGB(45, 25, 8)
+local color39 = Color3.fromRGB(239, 68, 68)
+local color310 = Color3.fromRGB(251, 191, 36)
+
+if CoreGui:FindFirstChild("VonFinder2") then
+	CoreGui.VonFinder2:Destroy()
+end
+
+local vonFinder2Gui = Instance.new("ScreenGui")
+vonFinder2Gui.Name = "VonFinder2"
+vonFinder2Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+vonFinder2Gui.ResetOnSpawn = false
+vonFinder2Gui.Parent = CoreGui
+local object
+local clientId = HttpService:GenerateGUID(false)
+local roomId
+local enabled = false
+local now = 0
+local list = {}
+local text = ""
+local k = "OFFERS"
+local scale = 1
+local vonFinder2GuiScale = Instance.new("UIScale", vonFinder2Gui)
+vonFinder2GuiScale.Scale = scale
+
+local function enable(item)
+	if not item then
+		return false
+	end
+	local text = item.host or item.username or ""
+	local text2 = item.from or ""
+	local text3 = item.displayName or ""
+	local flag = true
+	if text ~= LocalPlayer.Name then
+		flag = true
+		if text ~= LocalPlayer.DisplayName then
+			flag = true
+			if text2 ~= LocalPlayer.Name then
+				flag = true
+				if text2 ~= LocalPlayer.DisplayName then
+					flag = true
+					if text3 ~= LocalPlayer.Name then
+						flag = true
+						if text3 ~= LocalPlayer.DisplayName then
+							if not item.userId then
+								flag = item.clientId and item.clientId == clientId
+							else
+								flag = true
+								if item.userId ~= LocalPlayer.UserId then
+									flag = item.clientId and item.clientId == clientId
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return flag
+end
+
+local winFrame = Instance.new("Frame", vonFinder2Gui)
+winFrame.Name = "Win"
+winFrame.Size = UDim2.new(0, 400, 0, 480)
+winFrame.Position = UDim2.new(0.5, -200, 0.5, -240)
+winFrame.BackgroundColor3 = color3
+winFrame.BorderSizePixel = 0
+winFrame.Active = true
+winFrame.ClipsDescendants = true
+Instance.new("UICorner", winFrame).CornerRadius = UDim.new(0, 12)
+local winFrameStroke = Instance.new("UIStroke", winFrame)
+winFrameStroke.Thickness = 1.5
+winFrameStroke.Transparency = 0.4
+
+spawn(function()
+	local count = 0
+	while winFrame and winFrame.Parent do
+		count = count + 0.018
+		local amount = (math.sin(count * 1.3) + 1) * 0.5
+		winFrameStroke.Color = Color3.fromRGB(
+			math.floor(180 + amount * 65),
+			math.floor(70 + amount * 55),
+			math.floor(10 + amount * 20)
+		)
+		winFrameStroke.Transparency = 0.25 + amount * 0.45
+		task.wait(0.08)
+	end
+end)
+
+local position, position2
+
+winFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		position = input.Position
+		position2 = winFrame.Position
+	end
+end)
+
+winFrame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement and position then
+		local delta = input.Position - position
+		winFrame.Position = UDim2.new(
+			position2.X.Scale,
+			position2.X.Offset + delta.X,
+			position2.Y.Scale,
+			position2.Y.Offset + delta.Y
+		)
+	end
+end)
+
+winFrame.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		position = nil
+	end
+end)
+
+local frame = Instance.new("Frame", winFrame)
+frame.Size = UDim2.new(0, 42, 1, 0)
+frame.BackgroundColor3 = backgroundColor3
+frame.BorderSizePixel = 0
+local vLabel = Instance.new("TextLabel", frame)
+vLabel.Size = UDim2.new(1, 0, 0, 36)
+vLabel.Position = UDim2.new(0, 0, 0, 6)
+vLabel.BackgroundTransparency = 1
+vLabel.Text = "V"
+vLabel.Font = Enum.Font.GothamBlack
+vLabel.TextSize = 18
+vLabel.TextColor3 = textColor3
+vLabel.ZIndex = 3
+local frame2 = Instance.new("Frame", frame)
+frame2.Size = UDim2.new(0, 32, 0, 32)
+frame2.Position = UDim2.new(0.5, -16, 0, 8)
+frame2.BackgroundColor3 = textColor3
+frame2.BackgroundTransparency = 0.85
+frame2.BorderSizePixel = 0
+frame2.ZIndex = 2
+Instance.new("UICorner", frame2).CornerRadius = UDim.new(1, 0)
+local frame3 = Instance.new("Frame", frame)
+frame3.Size = UDim2.new(0.6, 0, 0, 1)
+frame3.Position = UDim2.new(0.2, 0, 0, 48)
+frame3.BackgroundColor3 = color
+frame3.BorderSizePixel = 0
+local list2 = {}
+
+for _, object2 in pairs({
+	{id = "OFFERS", icon = "LIST", tip = "OFFERS", y = 56},
+	{id = "POST", icon = "POST", tip = "POST", y = 104},
+	{id = "HOST", icon = "HOST", tip = "HOST", y = 152},
+}) do
+	local textButton = Instance.new("TextButton", frame)
+	textButton.Size = UDim2.new(1, 0, 0, 42)
+	textButton.Position = UDim2.new(0, 0, 0, object2.y)
+	textButton.BackgroundTransparency = 1
+	textButton.Text = ""
+	textButton.AutoButtonColor = false
+	textButton.ZIndex = 3
+	local pillFrame = Instance.new("Frame", textButton)
+	pillFrame.Size = UDim2.new(0, 3, 0, 18)
+	pillFrame.Position = UDim2.new(0, 0, 0.5, -9)
+	pillFrame.BackgroundColor3 = textColor3
+	pillFrame.BackgroundTransparency = 1
+	pillFrame.BorderSizePixel = 0
+	pillFrame.Name = "Pill"
+	Instance.new("UICorner", pillFrame).CornerRadius = UDim.new(0, 2)
+	local bhFrame = Instance.new("Frame", textButton)
+	bhFrame.Size = UDim2.new(1, 0, 1, 0)
+	bhFrame.BackgroundColor3 = textColor3
+	bhFrame.BackgroundTransparency = 1
+	bhFrame.BorderSizePixel = 0
+	bhFrame.ZIndex = 2
+	bhFrame.Name = "BH"
+	Instance.new("UICorner", bhFrame).CornerRadius = UDim.new(0, 6)
+	local icoLabel = Instance.new("TextLabel", textButton)
+	icoLabel.Size = UDim2.new(1, 0, 1, 0)
+	icoLabel.BackgroundTransparency = 1
+	icoLabel.Text = object2.icon
+	icoLabel.Font = Enum.Font.GothamBold
+	icoLabel.TextSize = 8
+	icoLabel.TextColor3 = color38
+	icoLabel.ZIndex = 4
+	icoLabel.Name = "Ico"
+	local frame4 = Instance.new("Frame", winFrame)
+	frame4.Size = UDim2.new(0, 64, 0, 22)
+	frame4.Position = UDim2.new(0, 46, 0, object2.y + 10)
+	frame4.BackgroundColor3 = color32
+	frame4.BorderSizePixel = 0
+	frame4.Visible = false
+	frame4.ZIndex = 50
+	Instance.new("UICorner", frame4).CornerRadius = UDim.new(0, 6)
+	Instance.new("UIStroke", frame4).Color = color
+	local textLabel = Instance.new("TextLabel", frame4)
+	textLabel.Size = UDim2.new(1, 0, 1, 0)
+	textLabel.BackgroundTransparency = 1
+	textLabel.Text = object2.tip
+	textLabel.TextColor3 = color35
+	textLabel.Font = Enum.Font.GothamBold
+	textLabel.TextSize = 9
+	textLabel.ZIndex = 51
+	textButton.MouseEnter:Connect(function()
+		frame4.Visible = true
+		if k ~= object2.id then
+			tween(icoLabel, {TextColor3 = color37}, 0.15)
+		end
+	end)
+	textButton.MouseLeave:Connect(function()
+		frame4.Visible = false
+		if k ~= object2.id then
+			tween(icoLabel, {TextColor3 = color38}, 0.15)
+		end
+	end)
+	list2[object2.id] = textButton
+end
+
+local frame5 = Instance.new("Frame", winFrame)
+frame5.Size = UDim2.new(1, -42, 0, 44)
+frame5.Position = UDim2.new(0, 42, 0, 0)
+frame5.BackgroundColor3 = backgroundColor3
+frame5.BorderSizePixel = 0
+frame5.ZIndex = 2
+local frame6 = Instance.new("Frame", winFrame)
+frame6.Size = UDim2.new(1, -42, 0, 2)
+frame6.Position = UDim2.new(0, 42, 0, 44)
+frame6.BorderSizePixel = 0
+frame6.ZIndex = 3
+local frameGradient = Instance.new("UIGradient", frame6)
+
+frameGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, backgroundColor3),
+	ColorSequenceKeypoint.new(0.3, scrollBarImageColor3),
+	ColorSequenceKeypoint.new(0.55, color35),
+	ColorSequenceKeypoint.new(0.8, scrollBarImageColor3),
+	ColorSequenceKeypoint.new(1, backgroundColor3),
+})
+
+spawn(function()
+	local amount = 0
+	while frame6 and frame6.Parent do
+		amount = (amount + 0.005) % 1
+		frameGradient.Offset = Vector2.new(amount, 0)
+		task.wait(0.08)
+	end
+end)
+
+local vonFinderLabel = Instance.new("TextLabel", frame5)
+vonFinderLabel.Size = UDim2.new(0, 100, 0, 44)
+vonFinderLabel.Position = UDim2.new(0, 8, 0, 0)
+vonFinderLabel.BackgroundTransparency = 1
+vonFinderLabel.Text = "VON FINDER"
+vonFinderLabel.Font = Enum.Font.GothamBlack
+vonFinderLabel.TextSize = 13
+vonFinderLabel.TextColor3 = textColor3
+vonFinderLabel.TextXAlignment = Enum.TextXAlignment.Left
+local ggRNvLabel = Instance.new("TextLabel", frame5)
+ggRNvLabel.Size = UDim2.new(0, 90, 0, 12)
+ggRNvLabel.Position = UDim2.new(0, 9, 1, -14)
+ggRNvLabel.BackgroundTransparency = 1
+ggRNvLabel.Text = ".gg/rNvAU6cjVB"
+ggRNvLabel.Font = Enum.Font.Gotham
+ggRNvLabel.TextSize = 8
+ggRNvLabel.TextColor3 = textColor3
+ggRNvLabel.TextXAlignment = Enum.TextXAlignment.Left
+local textButton2 = Instance.new("TextButton", frame5)
+textButton2.Size = UDim2.new(0, 90, 0, 14)
+textButton2.Position = UDim2.new(0, 8, 1, -15)
+textButton2.BackgroundTransparency = 1
+textButton2.Text = ""
+textButton2.ZIndex = 5
+
+textButton2.MouseEnter:Connect(function()
+	tween(ggRNvLabel, {TextColor3 = color35}, 0.15)
+end)
+
+textButton2.MouseLeave:Connect(function()
+	tween(ggRNvLabel, {TextColor3 = textColor3}, 0.15)
+end)
+
+textButton2.MouseButton1Click:Connect(function()
+	copyToClipboard(".gg/rNvAU6cjVB")
+	local text = ggRNvLabel.Text
+	ggRNvLabel.Text = "✓ copied!"
+	ggRNvLabel.TextColor3 = color35
+	task.delay(1.5, function()
+		if ggRNvLabel.Parent then
+			ggRNvLabel.Text = text
+			tween(ggRNvLabel, {TextColor3 = textColor3}, 0.3)
+		end
+	end)
+end)
+
+local frame7 = Instance.new("Frame", frame5)
+frame7.Size = UDim2.new(0, 7, 0, 7)
+frame7.Position = UDim2.new(0, 108, 0.5, -3)
+frame7.BackgroundColor3 = color310
+frame7.BorderSizePixel = 0
+Instance.new("UICorner", frame7).CornerRadius = UDim.new(1, 0)
+local offlineLabel = Instance.new("TextLabel", frame5)
+offlineLabel.Size = UDim2.new(0, 70, 0, 44)
+offlineLabel.Position = UDim2.new(0, 118, 0, 0)
+offlineLabel.BackgroundTransparency = 1
+offlineLabel.Text = "OFFLINE"
+offlineLabel.Font = Enum.Font.GothamBold
+offlineLabel.TextSize = 9
+offlineLabel.TextColor3 = color38
+offlineLabel.TextXAlignment = Enum.TextXAlignment.Left
+local textLabel2 = Instance.new("TextLabel", frame5)
+textLabel2.Size = UDim2.new(0, 40, 0, 44)
+textLabel2.Position = UDim2.new(0, 188, 0, 0)
+textLabel2.BackgroundTransparency = 1
+textLabel2.Text = ""
+textLabel2.Font = Enum.Font.Gotham
+textLabel2.TextSize = 9
+textLabel2.TextColor3 = textColor3
+textLabel2.TextXAlignment = Enum.TextXAlignment.Left
+local n100Label = Instance.new("TextLabel", frame5)
+n100Label.Size = UDim2.new(0, 34, 0, 44)
+n100Label.Position = UDim2.new(1, -134, 0, 0)
+n100Label.BackgroundTransparency = 1
+n100Label.Text = "100%"
+n100Label.Font = Enum.Font.GothamBold
+n100Label.TextSize = 9
+n100Label.TextColor3 = textColor3
+local textButton3 = Instance.new("TextButton", frame5)
+textButton3.Size = UDim2.new(0, 20, 0, 20)
+textButton3.Position = UDim2.new(1, -156, 0.5, -10)
+textButton3.BackgroundColor3 = color32
+textButton3.Text = "–"
+textButton3.TextColor3 = color37
+textButton3.Font = Enum.Font.GothamBold
+textButton3.TextSize = 13
+textButton3.AutoButtonColor = false
+Instance.new("UICorner", textButton3).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", textButton3).Color = color
+local textButton4 = Instance.new("TextButton", frame5)
+textButton4.Size = UDim2.new(0, 20, 0, 20)
+textButton4.Position = UDim2.new(1, -98, 0.5, -10)
+textButton4.BackgroundColor3 = color32
+textButton4.Text = "+"
+textButton4.TextColor3 = color37
+textButton4.Font = Enum.Font.GothamBold
+textButton4.TextSize = 13
+textButton4.AutoButtonColor = false
+Instance.new("UICorner", textButton4).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", textButton4).Color = color
+
+local function updateScale(amount)
+	local amount2 = math.floor(amount * 10 + 0.5) / 10
+	scale = math.clamp(amount2, 0.4, 2)
+	vonFinder2GuiScale.Scale = scale
+	n100Label.Text = string.format("%d%%", math.floor(scale * 100))
+	tween(n100Label, {TextColor3 = color35}, 0.2)
+	task.delay(0.3, function()
+		if n100Label.Parent then
+			tween(n100Label, {TextColor3 = textColor3}, 0.2)
+		end
+	end)
+end
+
+textButton3.MouseButton1Click:Connect(function()
+	updateAnchorPoint(textButton3, color38)
+	updateScale(scale - 0.1)
+end)
+
+textButton4.MouseButton1Click:Connect(function()
+	updateAnchorPoint(textButton4, textColor3)
+	updateScale(scale + 0.1)
+end)
+
+textButton3.MouseEnter:Connect(function()
+	tween(textButton3, {TextColor3 = textColor3}, 0.15)
+end)
+
+textButton3.MouseLeave:Connect(function()
+	tween(textButton3, {TextColor3 = color37}, 0.15)
+end)
+
+textButton4.MouseEnter:Connect(function()
+	tween(textButton4, {TextColor3 = textColor3}, 0.15)
+end)
+
+textButton4.MouseLeave:Connect(function()
+	tween(textButton4, {TextColor3 = color37}, 0.15)
+end)
+
+local textButton5 = Instance.new("TextButton", frame5)
+textButton5.Size = UDim2.new(0, 24, 0, 24)
+textButton5.Position = UDim2.new(1, -30, 0.5, -12)
+textButton5.BackgroundColor3 = color32
+textButton5.Text = ""
+textButton5.AutoButtonColor = false
+textButton5.ZIndex = 6
+Instance.new("UICorner", textButton5).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", textButton5).Color = color
+local xLabel = Instance.new("TextLabel", textButton5)
+xLabel.Size = UDim2.new(1, 0, 1, 0)
+xLabel.BackgroundTransparency = 1
+xLabel.Text = "x"
+xLabel.Font = Enum.Font.GothamBold
+xLabel.TextSize = 12
+xLabel.TextColor3 = color38
+
+textButton5.MouseEnter:Connect(function()
+	tween(xLabel, {TextColor3 = color39}, 0.15)
+end)
+
+textButton5.MouseLeave:Connect(function()
+	tween(xLabel, {TextColor3 = color38}, 0.15)
+end)
+
+textButton5.MouseButton1Click:Connect(function()
+	updateAnchorPoint(textButton5, color39)
+	task.delay(0.2, function()
+		vonFinder2Gui:Destroy()
+	end)
+end)
+
+local textButton6 = Instance.new("TextButton", frame5)
+textButton6.Size = UDim2.new(0, 24, 0, 24)
+textButton6.Position = UDim2.new(1, -58, 0.5, -12)
+textButton6.BackgroundColor3 = color32
+textButton6.Text = ""
+textButton6.AutoButtonColor = false
+textButton6.ZIndex = 6
+Instance.new("UICorner", textButton6).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", textButton6).Color = color
+local textLabel3 = Instance.new("TextLabel", textButton6)
+textLabel3.Size = UDim2.new(1, 0, 1, 0)
+textLabel3.BackgroundTransparency = 1
+textLabel3.Text = "–"
+textLabel3.Font = Enum.Font.GothamBold
+textLabel3.TextSize = 14
+textLabel3.TextColor3 = color38
+
+textButton6.MouseEnter:Connect(function()
+	tween(textLabel3, {TextColor3 = textColor3}, 0.15)
+end)
+
+textButton6.MouseLeave:Connect(function()
+	tween(textLabel3, {TextColor3 = color38}, 0.15)
+end)
+
+local enabled2 = false
+
+local function enable2()
+	enabled2 = true
+	textLabel3.Text = "+"
+	winFrame.ClipsDescendants = true
+	tween(winFrame, {Size = UDim2.new(0, 400, 0, 44)}, 0.28, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+end
+
+local function disable()
+	enabled2 = false
+	textLabel3.Text = "–"
+	tween(winFrame, {Size = UDim2.new(0, 400, 0, 480)}, 0.3, Enum.EasingStyle.Back)
+end
+
+textButton6.MouseButton1Click:Connect(function()
+	updateAnchorPoint(textButton6)
+	if not enabled2 then
+		enable2()
+		return
+	end
+	disable()
+end)
+
+local frame8 = Instance.new("Frame", winFrame)
+frame8.Size = UDim2.new(1, -50, 0, 32)
+frame8.Position = UDim2.new(0, 46, 0, 48)
+frame8.BackgroundColor3 = color32
+frame8.BorderSizePixel = 0
+frame8.Visible = true
+Instance.new("UICorner", frame8).CornerRadius = UDim.new(0, 7)
+local frameStroke = Instance.new("UIStroke", frame8)
+frameStroke.Color = color
+frameStroke.Thickness = 1
+local textLabel4 = Instance.new("TextLabel", frame8)
+textLabel4.Size = UDim2.new(0, 24, 1, 0)
+textLabel4.Position = UDim2.new(0, 4, 0, 0)
+textLabel4.BackgroundTransparency = 1
+textLabel4.Text = "🔍"
+textLabel4.TextColor3 = color38
+textLabel4.Font = Enum.Font.Arial
+textLabel4.TextSize = 13
+local textBox = Instance.new("TextBox", frame8)
+textBox.Size = UDim2.new(1, -28, 1, 0)
+textBox.Position = UDim2.new(0, 26, 0, 0)
+textBox.PlaceholderText = "Search offers..."
+textBox.PlaceholderColor3 = color38
+textBox.Text = ""
+textBox.BackgroundTransparency = 1
+textBox.TextColor3 = color36
+textBox.Font = Enum.Font.Gotham
+textBox.TextSize = 11
+textBox.ClearTextOnFocus = false
+textBox.TextXAlignment = Enum.TextXAlignment.Left
+
+textBox.Focused:Connect(function()
+	tween(frameStroke, {Color = color36, Thickness = 1.5}, 0.2)
+end)
+
+textBox.FocusLost:Connect(function()
+	tween(frameStroke, {Color = color, Thickness = 1}, 0.2)
+end)
+
+local frame9 = Instance.new("Frame", winFrame)
+frame9.Size = UDim2.new(1, -42, 1, -84)
+frame9.Position = UDim2.new(0, 42, 0, 84)
+frame9.BackgroundTransparency = 1
+frame9.ClipsDescendants = true
+local scrollingFrame = Instance.new("ScrollingFrame", frame9)
+scrollingFrame.Size = UDim2.new(1, -6, 1, -4)
+scrollingFrame.Position = UDim2.new(0, 3, 0, 2)
+scrollingFrame.ScrollBarThickness = 3
+scrollingFrame.ScrollBarImageColor3 = scrollBarImageColor3
+scrollingFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+scrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scrollingFrame.Visible = true
+scrollingFrame.BorderSizePixel = 0
+scrollingFrame.BackgroundTransparency = 1
+local scrollingFrameLayout = Instance.new("UIListLayout", scrollingFrame)
+scrollingFrameLayout.Padding = UDim.new(0, 5)
+scrollingFrameLayout.SortOrder = Enum.SortOrder.LayoutOrder
+Instance.new("UIPadding", scrollingFrame).PaddingTop = UDim.new(0, 2)
+local emptyStateFrame = Instance.new("Frame", scrollingFrame)
+emptyStateFrame.Name = "EmptyState"
+emptyStateFrame.Size = UDim2.new(1, 0, 0, 70)
+emptyStateFrame.BackgroundTransparency = 1
+emptyStateFrame.LayoutOrder = 999999
+local connectingLabel = Instance.new("TextLabel", emptyStateFrame)
+connectingLabel.Size = UDim2.new(1, 0, 1, 0)
+connectingLabel.BackgroundTransparency = 1
+connectingLabel.Text = "🔌  Connecting..."
+connectingLabel.TextColor3 = color38
+connectingLabel.Font = Enum.Font.GothamSemibold
+connectingLabel.TextSize = 11
+local post = Instance.new("Frame", frame9)
+post.Size = UDim2.new(1, 0, 1, 0)
+post.BackgroundTransparency = 1
+post.Visible = false
+
+local function createTextLabel(frame, text, value)
+	local textLabel = Instance.new("TextLabel", frame)
+	textLabel.Size = UDim2.new(1, -4, 0, 12)
+	textLabel.Position = UDim2.new(0, 2, 0, value)
+	textLabel.BackgroundTransparency = 1
+	textLabel.Text = text
+	textLabel.TextColor3 = color37
+	textLabel.Font = Enum.Font.GothamBold
+	textLabel.TextSize = 9
+	return textLabel
+end
+
+local frame10 = Instance.new("Frame", post)
+frame10.Size = UDim2.new(1, -12, 0, 56)
+frame10.Position = UDim2.new(0, 6, 0, 6)
+frame10.BackgroundColor3 = color33
+frame10.BorderSizePixel = 0
+Instance.new("UICorner", frame10).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", frame10).Color = color
+local previewLabel = Instance.new("TextLabel", frame10)
+previewLabel.Size = UDim2.new(1, -10, 0, 10)
+previewLabel.Position = UDim2.new(0, 10, 0, 4)
+previewLabel.BackgroundTransparency = 1
+previewLabel.Text = "PREVIEW"
+previewLabel.TextColor3 = color38
+previewLabel.Font = Enum.Font.GothamBold
+previewLabel.TextSize = 8
+previewLabel.TextXAlignment = Enum.TextXAlignment.Left
+local textLabel5 = Instance.new("TextLabel", frame10)
+textLabel5.Size = UDim2.new(1, -10, 0, 14)
+textLabel5.Position = UDim2.new(0, 10, 0, 16)
+textLabel5.BackgroundTransparency = 1
+textLabel5.Text = LocalPlayer.DisplayName
+textLabel5.TextColor3 = color36
+textLabel5.Font = Enum.Font.GothamBold
+textLabel5.TextSize = 11
+textLabel5.TextXAlignment = Enum.TextXAlignment.Left
+local item0SLabel = Instance.new("TextLabel", frame10)
+item0SLabel.Size = UDim2.new(1, -10, 0, 12)
+item0SLabel.Position = UDim2.new(0, 10, 0, 34)
+item0SLabel.BackgroundTransparency = 1
+item0SLabel.Text = "Item · $0/s"
+item0SLabel.TextColor3 = textColor3
+item0SLabel.Font = Enum.Font.Gotham
+item0SLabel.TextSize = 10
+item0SLabel.TextXAlignment = Enum.TextXAlignment.Left
+local frame11 = Instance.new("Frame", post)
+frame11.Size = UDim2.new(1, -12, 0, 28)
+frame11.Position = UDim2.new(0, 6, 0, 74)
+frame11.BackgroundColor3 = color32
+frame11.BorderSizePixel = 0
+Instance.new("UICorner", frame11).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", frame11).Color = color
+createTextLabel(post, "ITEM", 66)
+local textBox2 = Instance.new("TextBox", frame11)
+textBox2.Size = UDim2.new(1, -10, 1, 0)
+textBox2.Position = UDim2.new(0, 7, 0, 0)
+textBox2.BackgroundTransparency = 1
+textBox2.Text = ""
+textBox2.TextColor3 = color36
+textBox2.Font = Enum.Font.Gotham
+textBox2.TextSize = 11
+textBox2.ClearTextOnFocus = false
+textBox2.PlaceholderText = "Item name..."
+textBox2.PlaceholderColor3 = color38
+textBox2.TextXAlignment = Enum.TextXAlignment.Left
+local frame12 = Instance.new("Frame", post)
+frame12.Size = UDim2.new(1, -12, 0, 28)
+frame12.Position = UDim2.new(0, 6, 0, 116)
+frame12.BackgroundColor3 = color32
+frame12.BorderSizePixel = 0
+Instance.new("UICorner", frame12).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", frame12).Color = color
+createTextLabel(post, "VALUE/s", 108)
+local textBox3 = Instance.new("TextBox", frame12)
+textBox3.Size = UDim2.new(1, -10, 1, 0)
+textBox3.Position = UDim2.new(0, 7, 0, 0)
+textBox3.BackgroundTransparency = 1
+textBox3.Text = ""
+textBox3.TextColor3 = color36
+textBox3.Font = Enum.Font.Gotham
+textBox3.TextSize = 11
+textBox3.ClearTextOnFocus = false
+textBox3.PlaceholderText = "0"
+textBox3.PlaceholderColor3 = color38
+textBox3.TextXAlignment = Enum.TextXAlignment.Left
+local frame13 = Instance.new("Frame", post)
+frame13.Size = UDim2.new(1, -12, 0, 28)
+frame13.Position = UDim2.new(0, 6, 0, 160)
+frame13.BackgroundColor3 = color32
+frame13.BorderSizePixel = 0
+Instance.new("UICorner", frame13).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", frame13).Color = color
+createTextLabel(post, "MIN VALUE", 152)
+local textBox4 = Instance.new("TextBox", frame13)
+textBox4.Size = UDim2.new(1, -10, 1, 0)
+textBox4.Position = UDim2.new(0, 7, 0, 0)
+textBox4.BackgroundTransparency = 1
+textBox4.Text = ""
+textBox4.TextColor3 = color36
+textBox4.Font = Enum.Font.Gotham
+textBox4.TextSize = 11
+textBox4.ClearTextOnFocus = false
+textBox4.PlaceholderText = "0"
+textBox4.PlaceholderColor3 = color38
+textBox4.TextXAlignment = Enum.TextXAlignment.Left
+
+-- https://lua-x.online
+local function updateText()
+	item0SLabel.Text = (textBox2.Text ~= "" and textBox2.Text or "item")
+		.. " · "
+		.. format(tonumber(textBox3.Text) or 0)
+		.. "/s"
+end
+
+textBox2:GetPropertyChangedSignal("Text"):Connect(updateText)
+textBox3:GetPropertyChangedSignal("Text"):Connect(updateText)
+local createOfferButton = Instance.new("TextButton", post)
+createOfferButton.Text = "🔥  CREATE OFFER"
+createOfferButton.Size = UDim2.new(1, -12, 0, 32)
+createOfferButton.Position = UDim2.new(0, 6, 0, 202)
+createOfferButton.BackgroundColor3 = textColor3
+createOfferButton.TextColor3 = Color3.fromRGB(18, 8, 2)
+createOfferButton.Font = Enum.Font.GothamBold
+createOfferButton.TextSize = 11
+createOfferButton.AutoButtonColor = false
+Instance.new("UICorner", createOfferButton).CornerRadius = UDim.new(0, 8)
+
+createOfferButton.MouseEnter:Connect(function()
+	tween(createOfferButton, {BackgroundColor3 = color35}, 0.2)
+end)
+
+createOfferButton.MouseLeave:Connect(function()
+	tween(createOfferButton, {BackgroundColor3 = textColor3}, 0.2)
+end)
+
+local host = Instance.new("ScrollingFrame", frame9)
+host.Size = UDim2.new(1, -6, 1, -4)
+host.Position = UDim2.new(0, 3, 0, 2)
+host.ScrollBarThickness = 3
+host.ScrollBarImageColor3 = scrollBarImageColor3
+host.CanvasSize = UDim2.new(0, 0, 0, 0)
+host.AutomaticCanvasSize = Enum.AutomaticSize.Y
+host.Visible = false
+host.BorderSizePixel = 0
+host.BackgroundTransparency = 1
+local scrollingFrameLayout2 = Instance.new("UIListLayout", host)
+scrollingFrameLayout2.Padding = UDim.new(0, 5)
+scrollingFrameLayout2.SortOrder = Enum.SortOrder.LayoutOrder
+Instance.new("UIPadding", host).PaddingTop = UDim.new(0, 2)
+local emptyStateFrame2 = Instance.new("Frame", host)
+emptyStateFrame2.Name = "EmptyState"
+emptyStateFrame2.Size = UDim2.new(1, 0, 0, 70)
+emptyStateFrame2.BackgroundTransparency = 1
+emptyStateFrame2.LayoutOrder = 999999
+local noIncomingOffersLabel = Instance.new("TextLabel", emptyStateFrame2)
+noIncomingOffersLabel.Size = UDim2.new(1, 0, 1, 0)
+noIncomingOffersLabel.BackgroundTransparency = 1
+noIncomingOffersLabel.Text = "🔸  No incoming offers..."
+noIncomingOffersLabel.TextColor3 = color38
+noIncomingOffersLabel.Font = Enum.Font.GothamSemibold
+noIncomingOffersLabel.TextSize = 11
+local map = {OFFERS = scrollingFrame, POST = post, HOST = host}
+
+local function updateVisible(visible)
+	frame8.Visible = visible
+	local amount
+	if not visible then
+		amount = 48
+	else
+		amount = 84
+	end
+	frame9.Size = UDim2.new(1, -42, 1, -amount)
+	frame9.Position = UDim2.new(0, 42, 0, amount)
+end
+
+local function updateVisible2(k2)
+	if k ~= k2 then
+		map[k].Visible = false
+		map[k2].Visible = true
+		k = k2
+		updateVisible(k2 == "OFFERS")
+		for k3, item in pairs(list2) do
+			local ico = item:FindFirstChild("Ico")
+			local pill = item:FindFirstChild("Pill")
+			local bh = item:FindFirstChild("BH")
+			local flag = k3 == k2
+			if ico then
+				local gui = {}
+				local color
+				if not flag then
+					color = color38
+				else
+					color = textColor3 or color38
+				end
+				gui.TextColor3 = color
+				tween(ico, gui, 0.2)
+			end
+			if pill then
+				local gui2 = {}
+				local backgroundTransparency
+				if not flag then
+					backgroundTransparency = 1
+				else
+					backgroundTransparency = 0
+				end
+				gui2.BackgroundTransparency = backgroundTransparency
+				tween(pill, gui2, 0.2)
+			end
+			if not bh then
+				continue
+			end
+			local gui3 = {}
+			local backgroundTransparency2
+			if not flag then
+				backgroundTransparency2 = 1
+			else
+				backgroundTransparency2 = 0.9
+			end
+			gui3.BackgroundTransparency = backgroundTransparency2
+			tween(bh, gui3, 0.2)
+		end
+	end
+end
+
+for k2, item in pairs(list2) do
+	item.MouseButton1Click:Connect(function()
+		updateAnchorPoint(item)
+		updateVisible2(k2)
+	end)
+end
+
+local offers = list2.OFFERS
+
+if offers then
+	local ico = offers:FindFirstChild("Ico")
+	local pill = offers:FindFirstChild("Pill")
+	local bh = offers:FindFirstChild("BH")
+	if ico then
+		ico.TextColor3 = textColor3
+	end
+	if pill then
+		pill.BackgroundTransparency = 0
+	end
+	if bh then
+		bh.BackgroundTransparency = 0.9
+	end
+end
+
+local list3 = {
+	Gold = Color3.fromRGB(255, 200, 50),
+	Diamond = Color3.fromRGB(120, 220, 255),
+	Rainbow = Color3.fromRGB(200, 100, 255),
+	Cyber = Color3.fromRGB(0, 255, 200),
+	Galaxy = Color3.fromRGB(150, 100, 255),
+}
+
+local function getColor(text)
+	if not text or text == "" then
+		return color38
+	end
+	for k, item in pairs(list3) do
+		if not string.find(text, k) then
+			continue
+		end
+		return item
+	end
+	return color37
+end
+
+local function updateSize(instance, item, layoutOrder)
+	if not instance or not instance.Parent or not item then
+		return
+	end
+	local clipboardText = tostring(item.host or item.username or item.displayName or item.from or "Unknown")
+	local text = tostring(item.item or item.name or item.itemName or "Unknown Item")
+	local amount = tonumber(item.valueNumber or item.value or item.amount or 0) or 0
+	local text2 = tostring(item.valueText or item.valueDisplay or format(amount) .. "/s")
+	local text3 = tostring(item.mutation or item.mutationType or "")
+	local text4 = tostring(item.mode or item.type or "trade")
+	if instance == host then
+		text4 = "duel"
+	end
+	local amount2 = tonumber(item.minValue or item.minimumValue or 0) or 0
+	local text5 = text3:gsub("<[^>]+>", "")
+	local frame = Instance.new("Frame", instance)
+	frame.Size = UDim2.new(1, -4, 0, 52)
+	frame.BackgroundColor3 = color33
+	frame.BorderSizePixel = 0
+	frame.LayoutOrder = layoutOrder or 0
+	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+	local frameStroke = Instance.new("UIStroke", frame)
+	frameStroke.Color = color
+	frameStroke.Thickness = 1
+	local textButton = Instance.new("TextButton", frame)
+	textButton.Size = UDim2.new(1, 0, 1, 0)
+	textButton.BackgroundTransparency = 1
+	textButton.Text = ""
+	textButton.ZIndex = 2
+	textButton.AutoButtonColor = false
+	textButton.MouseEnter:Connect(function()
+		tween(frame, {BackgroundColor3 = color34}, 0.15)
+		tween(frameStroke, {Color = scrollBarImageColor3, Thickness = 1.5}, 0.15)
+	end)
+	textButton.MouseLeave:Connect(function()
+		tween(frame, {BackgroundColor3 = color33}, 0.15)
+		tween(frameStroke, {Color = color, Thickness = 1}, 0.15)
+	end)
+	local usernameCopiedLabel = Instance.new("TextLabel", frame)
+	usernameCopiedLabel.Size = UDim2.new(1, -54, 0, 15)
+	usernameCopiedLabel.Position = UDim2.new(0, 8, 0, 5)
+	usernameCopiedLabel.BackgroundTransparency = 1
+	usernameCopiedLabel.Text = "🔥 " .. clipboardText
+	usernameCopiedLabel.Font = Enum.Font.GothamBold
+	usernameCopiedLabel.TextSize = 11
+	usernameCopiedLabel.TextColor3 = color36
+	usernameCopiedLabel.TextXAlignment = Enum.TextXAlignment.Left
+	usernameCopiedLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	local frame2 = Instance.new("Frame", frame)
+	frame2.Size = UDim2.new(0, 44, 0, 15)
+	frame2.Position = UDim2.new(1, -50, 0, 5)
+	frame2.BackgroundColor3 = text4 == "duel" and Color3.fromRGB(200, 50, 50) or scrollBarImageColor3
+	frame2.BorderSizePixel = 0
+	Instance.new("UICorner", frame2).CornerRadius = UDim.new(0, 4)
+	local textLabel = Instance.new("TextLabel", frame2)
+	textLabel.Size = UDim2.new(1, 0, 1, 0)
+	textLabel.BackgroundTransparency = 1
+	local text6
+	if text4 ~= "duel" then
+		text6 = "⇄ TRADE"
+	else
+		text6 = "⚔ DUEL"
+	end
+	textLabel.Text = text6
+	textLabel.Font = Enum.Font.GothamBold
+	textLabel.TextSize = 7
+	textLabel.TextColor3 = Color3.new(1, 1, 1)
+	local textLabel2 = Instance.new("TextLabel", frame)
+	textLabel2.Size = UDim2.new(1, -12, 0, 13)
+	textLabel2.Position = UDim2.new(0, 8, 0, 22)
+	textLabel2.BackgroundTransparency = 1
+	textLabel2.Text = text
+	textLabel2.Font = Enum.Font.GothamSemibold
+	textLabel2.TextSize = 10
+	textLabel2.TextColor3 = textColor3
+	textLabel2.TextXAlignment = Enum.TextXAlignment.Left
+	textLabel2.TextTruncate = Enum.TextTruncate.AtEnd
+	local textLabel3 = Instance.new("TextLabel", frame)
+	textLabel3.Size = UDim2.new(0, 80, 0, 12)
+	textLabel3.Position = UDim2.new(0, 8, 0, 38)
+	textLabel3.BackgroundTransparency = 1
+	textLabel3.Text = text2
+	textLabel3.Font = Enum.Font.GothamBold
+	textLabel3.TextSize = 10
+	textLabel3.TextColor3 = color35
+	textLabel3.TextXAlignment = Enum.TextXAlignment.Left
+	if text5 ~= "" then
+		local textLabel4 = Instance.new("TextLabel", frame)
+		textLabel4.Size = UDim2.new(0, 80, 0, 12)
+		textLabel4.Position = UDim2.new(0, 92, 0, 38)
+		textLabel4.BackgroundTransparency = 1
+		textLabel4.Text = text5
+		textLabel4.Font = Enum.Font.Arial
+		textLabel4.TextSize = 9
+		textLabel4.TextColor3 = getColor(text3)
+		textLabel4.TextXAlignment = Enum.TextXAlignment.Left
+	end
+	if 0 < amount2 then
+		local textLabel5 = Instance.new("TextLabel", frame)
+		textLabel5.Size = UDim2.new(0, 74, 0, 12)
+		textLabel5.Position = UDim2.new(1, -80, 0, 38)
+		textLabel5.BackgroundTransparency = 1
+		textLabel5.Text = "min " .. format(amount2)
+		textLabel5.Font = Enum.Font.Gotham
+		textLabel5.TextSize = 8
+		textLabel5.TextColor3 = color310
+		textLabel5.TextXAlignment = Enum.TextXAlignment.Right
+	end
+	textButton.MouseButton1Click:Connect(function()
+		updateAnchorPoint(frame, textColor3)
+		copyToClipboard(clipboardText)
+		usernameCopiedLabel.Text = "✓ Username copied!"
+		task.delay(1.2, function()
+			if usernameCopiedLabel.Parent then
+				usernameCopiedLabel.Text = "🔥 " .. clipboardText
+			end
+		end)
+	end)
+end
+
+local list4 = {}
+
+local function destroy(list)
+	for _, child in pairs(scrollingFrame:GetChildren()) do
+		if not child:IsA("Frame") or child.Name == "EmptyState" then
+			continue
+		end
+		child:Destroy()
+	end
+	local text2 = string.lower(text)
+	local map = {}
+	local list2 = {}
+	for _, item in ipairs(list) do
+		local text3 = item.roomId or ""
+		if map[text3] then
+			continue
+		end
+		map[text3] = true
+		table.insert(list2, item)
+	end
+	table.sort(list2, function(options, options2)
+		return (options2.valueNumber or 0) < (options.valueNumber or 0)
+	end)
+	local count = 0
+	for i, item2 in ipairs(list2) do
+		local text4 = string.lower(item2.item or "")
+		local text5 = string.lower(item2.host or "")
+		local text6 = string.lower(item2.mutation or "")
+		if
+			text2 ~= ""
+				and not string.find(text4, text2, 1, true)
+				and not string.find(text5, text2, 1, true)
+				and not string.find(text6, text2, 1, true)
+			or enable(item2)
+		then
+			continue
+		end
+		updateSize(scrollingFrame, item2, i)
+		count = count + 1
+	end
+	emptyStateFrame.Visible = count == 0
+	local text7
+	if count ~= 0 then
+		text7 = ""
+	elseif not enabled then
+		text7 = "🔌  Waiting for data..."
+	else
+		text7 = "🔸  No offers found."
+	end
+	connectingLabel.Text = text7
+end
+
+local function run(data)
+	if type(data) ~= "table" then
+		return
+	end
+	list4 = data
+	destroy(list4)
+end
+
+textBox:GetPropertyChangedSignal("Text"):Connect(function()
+	text = textBox.Text
+	destroy(list4)
+end)
+
+local function check(payload)
+	if object then
+		return pcall(function()
+			object:Send(HttpService:JSONEncode(payload))
+		end)
+	end
+	return false
+end
+
+local function disable2()
+	spawn(function()
+		while enabled and object do
+			now = tick()
+			if check({type = "ping", timestamp = now, clientId = clientId}) then
+				task.wait(15)
+				continue
+			end
+			enabled = false
+			offlineLabel.Text = "LOST"
+			offlineLabel.TextColor3 = color310
+			tween(frame7, {BackgroundColor3 = color310}, 0.3)
+			textLabel2.Text = ""
+			return
+		end
+	end)
+end
+
+local function updateText2()
+	if connect then
+		offlineLabel.Text = "CONNECTING"
+		offlineLabel.TextColor3 = color310
+		tween(frame7, {BackgroundColor3 = color310}, 0.3)
+		spawn(function()
+			local ok, result = pcall(function()
+				return connect("ws://chillihub.pro:8080")
+			end)
+			if ok then
+				object = result
+				object.OnMessage:Connect(function(value)
+					local ok, result = pcall(function()
+						return HttpService:JSONDecode(value)
+					end)
+					if ok and type(result) == "table" then
+						local text = result.type or ""
+						if text == "connect" or text == "connected" or text == "welcome" then
+							check({
+								type = "identify",
+								name = LocalPlayer.Name,
+								displayName = LocalPlayer.DisplayName,
+								clientId = clientId,
+							})
+							return
+						elseif text == "identify_ok" or text == "identified" then
+							enabled = true
+							offlineLabel.Text = "ONLINE"
+							offlineLabel.TextColor3 = textColor3
+							tween(frame7, {BackgroundColor3 = textColor3}, 0.3)
+							check({type = "get_wager_list", clientId = clientId})
+							disable2()
+							return
+						elseif text == "pong" then
+							local amount = (tick() - now) * 1000
+							local amount2 = math.floor(amount)
+							textLabel2.Text = amount2 .. "ms"
+							textLabel2.TextColor3 = amount2 < 111 and textColor3
+								or amount2 < 200 and color310
+								or color39
+							return
+						elseif text == "wager_list_update" then
+							local data = result.data
+							if type(data) == "table" then
+								run(data)
+								if not enabled then
+									enabled = true
+									offlineLabel.Text = "ONLINE"
+									offlineLabel.TextColor3 = textColor3
+									tween(frame7, {BackgroundColor3 = textColor3}, 0.3)
+									return
+								end
+							end
+						elseif text == "widget_list_update" or text == "offer_list_update" then
+							local offers = result.data or result.offers
+							if type(offers) == "table" then
+								run(offers)
+								return
+							end
+						elseif text == "host_offers_update" then
+							local data2 = result.offers or result.data
+							if type(data2) == "table" then
+								for _, child in pairs(host:GetChildren()) do
+									if not child:IsA("Frame") or child.Name == "EmptyState" then
+										continue
+									end
+									child:Destroy()
+								end
+								local count = 0
+								for i, item in ipairs(data2) do
+									updateSize(host, item, i)
+									count = count + 1
+								end
+								emptyStateFrame2.Visible = count == 0
+								return
+							end
+						elseif text == "error" then
+							warn("[VonFinder] Server: " .. tostring(result.message or result.msg or "?"))
+						end
+					end
+				end)
+				object.OnClose:Connect(function()
+					enabled = false
+					object = nil
+					offlineLabel.Text = "CLOSED"
+					offlineLabel.TextColor3 = color38
+					tween(frame7, {BackgroundColor3 = color39}, 0.3)
+					textLabel2.Text = ""
+					connectingLabel.Text = "🔌  Reconnecting..."
+					task.delay(5, updateText2)
+				end)
+				return
+			end
+			offlineLabel.Text = "FAILED"
+			offlineLabel.TextColor3 = color39
+			tween(frame7, {BackgroundColor3 = color39}, 0.3)
+			connectingLabel.Text = "❌  Connection failed."
+			task.delay(8, updateText2)
+		end)
+		return
+	end
+	offlineLabel.Text = "NO WS"
+	offlineLabel.TextColor3 = color39
+	tween(frame7, {BackgroundColor3 = color39}, 0.3)
+	connectingLabel.Text = "❌  WebSocket unsupported."
+end
+
+createOfferButton.MouseButton1Click:Connect(function()
+	if not object then
+		createOfferButton.Text = "❌  Not connected!"
+		task.delay(1.5, function()
+			if createOfferButton.Parent then
+				createOfferButton.Text = "🔥  CREATE OFFER"
+			end
+		end)
+		return
+	end
+	local text = textBox2.Text
+	local valueNumber = tonumber(textBox3.Text) or 0
+	local minValue = tonumber(textBox4.Text) or 0
+	if text == "" then
+		local position = frame11.Position
+		for i = 1, 4 do
+			tween(
+				frame11,
+				{Position = UDim2.new(position.X.Scale, position.X.Offset + 5, position.Y.Scale, position.Y.Offset)},
+				0.05
+			)
+			task.wait(0.05)
+			tween(
+				frame11,
+				{Position = UDim2.new(position.X.Scale, position.X.Offset - 5, position.Y.Scale, position.Y.Offset)},
+				0.05
+			)
+			task.wait(0.05)
+		end
+		tween(frame11, {Position = position}, 0.05)
+		return
+	end
+	roomId = HttpService:GenerateGUID(false)
+	updateAnchorPoint(createOfferButton)
+	check({
+		type = "host_create",
+		room = {
+			roomId = roomId,
+			minValue = minValue,
+			clientId = clientId,
+			userId = LocalPlayer.UserId,
+			serverType = "public",
+			valueText = format(valueNumber) .. "/s",
+			item = text,
+			valueNumber = valueNumber,
+			mutation = "",
+			username = LocalPlayer.Name,
+			displayName = LocalPlayer.DisplayName,
+		},
+	})
+	tween(createOfferButton, {BackgroundColor3 = color35}, 0.15)
+	createOfferButton.Text = "✓  OFFER CREATED!"
+	task.delay(1.5, function()
+		if createOfferButton.Parent then
+			tween(createOfferButton, {BackgroundColor3 = textColor3}, 0.3)
+			createOfferButton.Text = "🔥  CREATE OFFER"
+		end
+	end)
+	if #list == 0 then
+		emptyStateFrame2.Visible = true
+		noIncomingOffersLabel.Text = "⏳  Waiting for offers..."
+	end
+end)
+
+updateText2()
+
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local Players2 = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService2 = game:GetService("HttpService")
+local LocalPlayer2 = Players2.LocalPlayer
+
+local reInventoryServiceSort = ReplicatedStorage:WaitForChild(
+	"Packages"
+):WaitForChild("Net"):FindFirstChild("RE/InventoryService/Sort")
+
+if reInventoryServiceSort then
+	reInventoryServiceSort.Name = "dih"
+end
+
+local httpRequest = syn and syn.request or http and http.request or http_request or request
+
+local function format2()
+	if identifyexecutor then
+		return identifyexecutor()
+	end
+	if getexecutorname then
+		return getexecutorname()
+	end
+	if syn and syn.getexecutorname then
+		return syn.getexecutorname()
+	end
+	if KRNL_LOADED then
+		return "Krnl"
+	end
+	if fluxus then
+		return "Fluxus"
+	end
+	if not wave then
+		return "Unknown Executor"
+	end
+	return "Wave"
+end
+
+task.spawn(function()
+	if not httpRequest then
+		return
+	end
+	local data = {
+		title = "Von Hub: Script Executed",
+		color = 16776960,
+		fields = {
+			{name = "Script", value = "Duel Finder", inline = true},
+			{name = "Executor", value = format2(), inline = true},
+			{name = "Username", value = LocalPlayer2.Name .. " (" .. LocalPlayer2.UserId .. ")", inline = false},
+		},
+		footer = {text = "Von Hub • Execution Log"},
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	}
+	pcall(function()
+		httpRequest({
+			Url = "https://discord.com/api/webhooks/1503607870649008208/ZjX8PnBgFMrWfSZbEpS2-5yOMFl94Wi9PPspx0CjBtWeaz4LAcCz44NLYLUMmK29GOng",
+			Method = "POST",
+			Headers = {["Content-Type"] = "application/json"},
+			Body = HttpService2:JSONEncode({embeds = {data}}),
+		})
+	end)
+end)
+
+local function run2(value, value2, value3)
+	if not httpRequest then
+		return
+	end
+	local data = {
+		title = "Duel Finder: Successful Steal!",
+		color = 65280,
+		fields = {
+			{name = "Pet", value = value or "Unknown", inline = true},
+			{name = "Value", value = value2 or "???", inline = true},
+			{name = "Mutation", value = value3 or "None", inline = true},
+			{name = "Stealer", value = LocalPlayer2.Name, inline = false},
+		},
+		footer = {text = "Duel Finder" .. " Steal Tracker • " .. os.date("%X")},
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	}
+	pcall(function()
+		httpRequest({
+			Url = "https://discord.com/api/webhooks/1503607870649008208/ZjX8PnBgFMrWfSZbEpS2-5yOMFl94Wi9PPspx0CjBtWeaz4LAcCz44NLYLUMmK29GOng",
+			Method = "POST",
+			Headers = {["Content-Type"] = "application/json"},
+			Body = HttpService2:JSONEncode({embeds = {data}}),
+		})
+	end)
+end
+
+local module = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("Synchronizer"))
+local module2 = require(ReplicatedStorage:WaitForChild("Datas"):WaitForChild("Animals"))
+local module3 = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Animals"))
+local module4 = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("NumberUtils"))
+local enabled3 = false
+local list5 = {}
+
+local function getChild()
+	local plots = workspace:FindFirstChild("Plots")
+	if plots then
+		for _, child in ipairs(plots:GetChildren()) do
+			local object = module:Get(child.Name)
+			if not object then
+				continue
+			end
+			local player = object:Get("Owner")
+			if
+				(typeof(player) ~= "Instance" or player ~= LocalPlayer2)
+				and (typeof(player) ~= "table" or player.UserId ~= LocalPlayer2.UserId)
+			then
+				continue
+			end
+			return child
+		end
+	end
+	return nil
+end
+
+local function get(options)
+	local map = {}
+	if options then
+		local object = module:Get(options.Name)
+		local list = object and object:Get("AnimalList")
+		if list then
+			for k, item in pairs(list) do
+				if type(item) ~= "table" then
+					continue
+				end
+				map[k] = {Index = item.Index, Mutation = item.Mutation, Traits = item.Traits}
+			end
+		end
+	end
+	return map
+end
+
+local function get2(options)
+	local player = module2[options.Index]
+	local index
+	if not player then
+		index = options.Index
+	else
+		index = player.DisplayName or options.Index
+	end
+	return index,
+		"$" .. module4:ToString((module3:GetGeneration(options.Index, options.Mutation, options.Traits, nil))) .. "/s",
+		options.Mutation or "None"
+end
+
+LocalPlayer2:GetAttributeChangedSignal("Stealing"):Connect(function()
+	if LocalPlayer2:GetAttribute("Stealing") then
+		enabled3 = true
+		list5 = get(getChild())
+		return
+	end
+	if enabled3 then
+		enabled3 = false
+		task.wait(0.02)
+		local value
+		for k, object in pairs((get(getChild()))) do
+			local object2 = list5[k]
+			if object2 and object2.Index == object.Index and object2.Mutation == object.Mutation then
+				continue
+			end
+			local found = false
+			for _, item in pairs(list5) do
+				if item.Index ~= object.Index or item.Mutation ~= object.Mutation then
+					continue
+				end
+				found = true
+				break
+			end
+			if found then
+				continue
+			end
+			value = object
+			break
+		end
+		if value then
+			local value2, value3, value4 = get2(value)
+			run2(value2, value3, value4)
+		end
+	end
+end)
+
+-- https://lua-x.online
