@@ -1,0 +1,3059 @@
+local cloneref = cloneref or function(x) return x end
+
+local Players           = cloneref(game:GetService("Players"))
+local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"))
+local UserInputService  = cloneref(game:GetService("UserInputService"))
+local TweenService      = cloneref(game:GetService("TweenService"))
+local RunService        = cloneref(game:GetService("RunService"))
+
+local localPlayer = Players.LocalPlayer
+local PlayerGui   = localPlayer:WaitForChild("PlayerGui")
+local Net         = ReplicatedStorage:FindFirstChild("Packages") and ReplicatedStorage.Packages:FindFirstChild("Net")
+
+if getgenv and getgenv().StopTAIGA then
+    pcall(getgenv().StopTAIGA)
+end
+
+local keyboardEnabled = UserInputService.KeyboardEnabled
+local touchOnly       = UserInputService.TouchEnabled and not keyboardEnabled
+
+local getupvalues_    = debug and debug.getupvalues or getupvalues
+local getconnections_ = getconnections or (debug and debug.getconnections)
+local writeClipboard  = setclipboard or toclipboard or (syn and syn.write_clipboard)
+
+local savedSettings = {}
+
+if readfile and isfile then
+    local ok, contents = pcall(function()
+        if isfile("redeemer_settings.txt") then
+            return readfile("redeemer_settings.txt")
+        end
+    end)
+    if ok and type(contents) == "string" then
+        for line in contents:gmatch("[^\n]+") do
+            local key, value = line:match("^(%w+)=(.*)$")
+            if key then savedSettings[key] = value end
+        end
+    end
+end
+
+function _G.__RdmCfgBool(key, default)
+    local v = savedSettings[key]
+    if v == "1" then return true end
+    if v == "0" then return false end
+    return default
+end
+
+function _G.__RdmCfgStr(key, default)
+    local v = savedSettings[key]
+    return (type(v) == "string" and v ~= "" and v) or default
+end
+
+function _G.__RdmCfgSet(key, value)
+    savedSettings[key] = type(value) == "boolean"
+        and (value and "1" or "0")
+        or tostring(value)
+    if not writefile then return end
+    local lines = {}
+    for k, v in pairs(savedSettings) do
+        lines[#lines + 1] = k .. "=" .. tostring(v)
+    end
+    table.sort(lines)
+    pcall(writefile, "redeemer_settings.txt", table.concat(lines, "\n"))
+end
+
+local CONFIG = {}
+local uiScale
+
+-- sniper state (listening logic)
+local S = {
+    unlocked    = true,
+    autoAdd     = _G.__RdmCfgBool("sn_autoAdd", true),
+    autoSubmit  = _G.__RdmCfgBool("sn_autoSubmit", true),
+    manual      = _G.__RdmCfgBool("sn_manual", true),
+    saintBanner = _G.__RdmCfgBool("sn_banner", true),
+    saintChat   = _G.__RdmCfgBool("sn_chat", true),
+    parts       = {},
+    merged      = "",
+    seen        = {},
+    pending     = {},
+    maxRows     = 30,
+    rowCount    = 0,
+    sent        = false,
+    openUntil   = 0,
+    holdSubmit  = false,
+    conns       = {},
+}
+local UI = {}
+
+local function trim(s)
+    if not s then return "" end
+    while #s > 0 and string.byte(s, 1) <= 32 do
+        s = s:sub(2)
+    end
+    while #s > 0 and string.byte(s, -1) <= 32 do
+        s = s:sub(1, -2)
+    end
+    return s
+end
+
+local function copyToClipboard(text)
+    if not writeClipboard then return false end
+    return (pcall(writeClipboard, text))
+end
+
+local function stripRich(s)
+if not s then return""end
+if not s:find("<",1,true)then return trim(s)end
+while true do
+local a=s:find("<",1,true)
+if not a then break end
+local b=s:find(">",a,true)
+if not b then break end
+s=s:sub(1,a-1)..s:sub(b+1)
+end
+return trim(s)
+end
+local normLower
+do
+local cache,size={},0
+local function convert(r)
+r=r:gsub(string.char(196,176),"i"):gsub(string.char(196,177),"i")
+r=r:gsub(string.char(195,156),"u"):gsub(string.char(195,188),"u")
+r=r:gsub(string.char(195,150),"o"):gsub(string.char(195,182),"o")
+r=r:gsub(string.char(195,135),"c"):gsub(string.char(195,167),"c")
+r=r:gsub(string.char(197,158),"s"):gsub(string.char(197,159),"s")
+r=r:gsub(string.char(196,158),"g"):gsub(string.char(196,159),"g")
+return r:lower()
+end
+normLower=function(s)
+local key=tostring(s or"")
+local hit=cache[key]
+if hit then return hit end
+local out
+if key:find("[\128-\255]")then out=convert(key)else out=key:lower()end
+if size>=2000 then table.clear(cache)size=0 end
+cache[key]=out
+size=size+1
+return out
+end
+end
+
+uiScale = 1
+
+local eventBlock = {
+    ready = false,
+    why   = "EventController unavailable",
+    IsBlocked = function() return false end,
+}
+
+do
+    local function requireController(name)
+        local folder = ReplicatedStorage:FindFirstChild("Controllers")
+        folder = folder and folder:FindFirstChild(name, true)
+        if not (folder and folder:IsA("ModuleScript")) then return nil end
+        local ok, mod = pcall(require, folder)
+        if ok and type(mod) == "table" then return mod end
+    end
+
+    local EventController  = requireController("EventController")
+    local EffectController = requireController("EffectController")
+
+    local valid = EventController
+        and type(EventController.Events) == "table"
+        and type(EventController.Execute) == "function"
+
+    if not valid then
+        eventBlock.why = "EventController missing Events/Execute"
+    else
+        local tool = _G.__BrainrotEventTool
+        if not tool then
+            tool = {}
+            _G.__BrainrotEventTool = tool
+        end
+
+        tool.origExecute   = tool.origExecute   or EventController.Execute
+        tool.origGetActive = tool.origGetActive or EventController.GetActiveEvents
+        if EffectController then
+            tool.origRun = tool.origRun or EffectController.Run
+        end
+        tool.fakes        = tool.fakes        or {}
+        tool.capture      = tool.capture      or {}
+        tool.spawned      = tool.spawned      or {}
+        tool.clearedAttrs = tool.clearedAttrs or {}
+        tool.stashed      = tool.stashed      or {}
+        if tool.blocked == nil then tool.blocked = false end
+
+        eventBlock.S = tool
+        eventBlock.IsBlocked = function() return tool.blocked and true or false end
+
+        local effectsTable
+        local getupvalue_ = debug and debug.getupvalue
+        if getupvalue_ then
+            local ok, v = pcall(getupvalue_, tool.origExecute, 5)
+            if ok and type(v) == "table" then effectsTable = v end
+        end
+
+        if not tool.shimmed then
+            EventController.GetActiveEvents = function(self)
+                local list = {}
+                if not tool.blocked then
+                    local ok, res = pcall(tool.origGetActive, self)
+                    if ok and type(res) == "table" then
+                        for _, e in pairs(res) do list[#list + 1] = e end
+                    end
+                end
+                for _, fake in pairs(tool.fakes) do list[#list + 1] = fake end
+                return list
+            end
+            tool.shimmed = true
+        end
+
+        local function refreshControllers()
+            local lighting = requireController("LightingController")
+            if lighting and type(lighting.Update) == "function" then
+                pcall(function() lighting:Update() end)
+            end
+            local sound = requireController("SoundController")
+            if sound and type(sound.UpdateOST) == "function" then
+                pcall(function() sound:UpdateOST() end)
+            end
+        end
+
+        local function isSkyEffect(inst)
+            return inst:IsA("Sky") or inst:IsA("Atmosphere")
+                or inst:IsA("Clouds") or inst:IsA("PostEffect")
+        end
+
+        local function stopAllEffects()
+            if not (EffectController and type(EffectController.ActiveEffects) == "table") then
+                return 0
+            end
+            local keys = {}
+            for k in pairs(EffectController.ActiveEffects) do keys[#keys + 1] = k end
+            for _, k in ipairs(keys) do
+                local def = type(EffectController.Effects) == "table"
+                    and EffectController.Effects[k] or nil
+                EffectController.ActiveEffects[k] = nil
+                if type(def) == "table" then
+                    if type(def.OnUpdate) == "function" then pcall(function() def:OnUpdate() end) end
+                    if type(def.OnStop) == "function"   then pcall(function() def:OnStop() end)   end
+                end
+            end
+            return #keys
+        end
+
+        local ATTR_KEEP = {
+            EventsLoaded = true, NextCrystalEvent = true, CrystalEventLastTime = true,
+            SantaMerchantStockId = true, SantaMerchantNextStockId = true,
+            FuseMachineLuck = true, FuseMachineLuckTimer = true,
+        }
+        local EVENT_ATTRS = {
+            "AyMiGatitoEvent", "ChicleteiraBicicleteiraEvent", "EasterEvent",
+            "ExtinctEvent", "IndonesiaEvent", "MeowlEvent", "MexicoEvent",
+            "RipMyGrannyEvent", "SkibidiEvent", "StPatricksEvent",
+            "StrawberryEvent", "TrickOrTreatEvent", "ValentinesEvent",
+            "YinYangEvent", "WitchingHourEvent",
+        }
+        local FX_NAMES = { "Lighting", "WallRecolor", "Atmosphere" }
+
+        local function updateFx()
+            if not (EffectController and type(EffectController.Effects) == "table") then return end
+            for _, name in ipairs(FX_NAMES) do
+                local fx = EffectController.Effects[name]
+                if fx and type(fx.OnUpdate) == "function" then
+                    pcall(function() fx:OnUpdate() end)
+                end
+            end
+        end
+
+        local function clearEventAttrs()
+            local set = {}
+            for _, n in ipairs(EVENT_ATTRS) do set[n] = true end
+            local cleared = 0
+            for k, v in pairs(ReplicatedStorage:GetAttributes()) do
+                if type(k) == "string" and v == true and not ATTR_KEEP[k] then
+                    if set[k] or k:find("Event") or k:find("Phase") or k:find("Hour") then
+                        pcall(function() ReplicatedStorage:SetAttribute(k, nil) end)
+                        tool.clearedAttrs[k] = true
+                        cleared = cleared + 1
+                    end
+                end
+            end
+            updateFx()
+            return cleared
+        end
+
+        local function restoreEventAttrs()
+            local n = 0
+            for k in pairs(tool.clearedAttrs) do
+                pcall(function() ReplicatedStorage:SetAttribute(k, true) end)
+                n = n + 1
+            end
+            table.clear(tool.clearedAttrs)
+            updateFx()
+            return n
+        end
+
+        local function stopLoopedSounds()
+            local n = 0
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("Sound") and d.Playing and d.Looped then
+                    pcall(function() d:Stop() end)
+                    n = n + 1
+                end
+            end
+            return n
+        end
+
+        local function restoreStashed()
+            local n = 0
+            for k, parent in pairs(tool.stashed) do
+                if typeof(k) == "Instance" then
+                    pcall(function() k.Parent = parent end)
+                    n = n + 1
+                end
+                tool.stashed[k] = nil
+            end
+            return n
+        end
+
+        local function getEffectsApi()
+            local e = _G.Effects
+            if type(e) == "table"
+               and type(e.Block) == "function"
+               and type(e.Unblock) == "function" then
+                return e
+            end
+        end
+
+        eventBlock.Block = function()
+            local api = getEffectsApi()
+            if api then
+                api.Block()
+                tool.blocked = true
+                return true, "blocked (effects panel)"
+            end
+
+            local cancelled = 0
+            for k, ev in pairs(EventController.Events) do
+                if type(ev) == "table" and rawget(ev, "Active") then
+                    local ok = type(EventController.Cancel) == "function"
+                        and pcall(function() return EventController:Cancel(k) end)
+                    if not ok then
+                        rawset(ev, "Active", false)
+                        rawset(ev, "__started", false)
+                    end
+                    cancelled = cancelled + 1
+                end
+            end
+
+            local effectsKilled = stopAllEffects()
+
+            for k, cap in pairs(tool.capture) do
+                if type(cap) == "table" and type(cap.caught) == "table" then
+                    for inst in pairs(cap.caught) do
+                        if typeof(inst) == "Instance" and inst.Parent and not isSkyEffect(inst) then
+                            pcall(function() inst:Destroy() end)
+                        end
+                    end
+                end
+                tool.capture[k] = nil
+            end
+
+            table.clear(tool.spawned)
+            table.clear(tool.fakes)
+
+            if effectsTable then
+                for k, group in pairs(effectsTable) do
+                    if type(group) == "table" then
+                        for _, inst in ipairs(group) do
+                            if typeof(inst) == "Instance" and not isSkyEffect(inst) then
+                                pcall(function() inst:Destroy() end)
+                            end
+                        end
+                    end
+                    effectsTable[k] = nil
+                end
+            end
+
+            EventController.Execute = function() return false end
+            if EffectController then
+                EffectController.Run = function() return false, false end
+            end
+
+            tool.blocked = true
+            refreshControllers()
+            clearEventAttrs()
+
+            local sounds = stopLoopedSounds()
+            return true, ("blocked %d event(s), %d fx, %d sound(s)")
+                :format(cancelled, effectsKilled, sounds)
+        end
+
+        eventBlock.Unblock = function()
+            local api = getEffectsApi()
+            if api then
+                api.Unblock()
+                tool.blocked = false
+                return true, "unblocked (effects panel)"
+            end
+
+            EventController.Execute = tool.origExecute
+            if EffectController and tool.origRun then
+                EffectController.Run = tool.origRun
+            end
+            tool.blocked = false
+
+            local attrs = restoreEventAttrs()
+            local models = restoreStashed()
+            refreshControllers()
+            return true, ("unblocked - %d flag(s), %d model(s) restored"):format(attrs, models)
+        end
+
+        eventBlock.ready = true
+        eventBlock.why   = nil
+    end
+end
+
+local THEME = {
+    bg     = Color3.fromRGB(8, 6, 11),
+    panel  = Color3.fromRGB(19, 14, 23),
+    panel2 = Color3.fromRGB(31, 23, 37),
+    line   = Color3.fromRGB(48, 36, 54),
+    acc    = Color3.fromRGB(150, 84, 255),
+    acc2   = Color3.fromRGB(104, 52, 200),
+    accHi  = Color3.fromRGB(190, 142, 255),
+    txt    = Color3.fromRGB(234, 226, 214),
+    sub    = Color3.fromRGB(150, 138, 152),
+    ok     = Color3.fromRGB(116, 186, 96),
+    err    = Color3.fromRGB(196, 64, 64),
+    warn   = Color3.fromRGB(222, 176, 86),
+    input  = Color3.fromRGB(11, 8, 14),
+    dark   = Color3.fromRGB(7, 4, 11),
+}
+
+local FONT_MED   = Enum.Font.GothamMedium
+local FONT_BOLD  = Enum.Font.GothamBold
+local FONT_BLACK = Enum.Font.GothamBlack
+
+local function create(class, props, parent)
+    local inst = Instance.new(class)
+    for k, v in pairs(props or {}) do inst[k] = v end
+    if parent then inst.Parent = parent end
+    return inst
+end
+
+local function corner(inst, radius)
+    radius = radius or 8
+    if radius >= 7 then radius = radius + 5 end
+    create("UICorner", { CornerRadius = UDim.new(0, radius) }, inst)
+end
+
+local function stroke(inst, color, thickness, transparency)
+    return create("UIStroke", {
+        Color = color or THEME.line,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+    }, inst)
+end
+
+local function tween(inst, time, goal, easing)
+    TweenService:Create(inst, TweenInfo.new(time, easing or Enum.EasingStyle.Quad), goal):Play()
+end
+
+local function gradient(inst, c1, c2, rotation)
+    return create("UIGradient", {
+        Color = ColorSequence.new(c1, c2),
+        Rotation = rotation or 90,
+    }, inst)
+end
+
+local function label(text, size, color, font, xAlign, parent)
+    return create("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = font or FONT_MED,
+        TextSize = size or 12,
+        TextColor3 = color or THEME.txt,
+        TextXAlignment = xAlign or Enum.TextXAlignment.Left,
+    }, parent)
+end
+
+local function makeDraggable(handle, target)
+    local dragging, startPos, startTarget
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+           or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            startPos = input.Position
+            startTarget = target.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+           or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - startPos
+            target.Position = UDim2.new(
+                startTarget.X.Scale, startTarget.X.Offset + delta.X,
+                startTarget.Y.Scale, startTarget.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+local function createWindow(name, w, h, title)
+    local win = create("Frame", {
+        Name = name,
+        Size = UDim2.fromOffset(w, h),
+        BackgroundColor3 = THEME.bg,
+        BorderSizePixel = 0,
+        Active = true,
+        ClipsDescendants = true,
+    })
+    corner(win, 20)
+    gradient(win, Color3.fromRGB(20, 12, 30), Color3.fromRGB(8, 6, 11), 90)
+    stroke(win, THEME.acc, 1.5, 0.45)
+
+    local bar = create("Frame", {
+        Size = UDim2.new(1, -12, 0, 38),
+        Position = UDim2.fromOffset(6, 5),
+        BackgroundColor3 = THEME.panel,
+        BorderSizePixel = 0,
+    }, win)
+    corner(bar, 14)
+
+    local icon = create("ImageLabel", {
+        Size = UDim2.fromOffset(24, 24),
+        Position = UDim2.new(0, 12, 0.5, -12),
+        BackgroundColor3 = THEME.panel2,
+        BorderSizePixel = 0,
+        Image = "rbxthumb://type=Asset&id=70392064000527&w=150&h=150",
+    }, bar)
+    corner(icon, 12)
+    stroke(icon, THEME.acc, 1.5, 0.2)
+
+    local titleLabel = label(title, 15, THEME.txt, FONT_BLACK, Enum.TextXAlignment.Left, bar)
+    titleLabel.Size = UDim2.new(1, -80, 1, 0)
+    titleLabel.Position = UDim2.fromOffset(44, 0)
+
+    makeDraggable(bar, win)
+    return win, bar, icon, titleLabel
+end
+
+local function createButton(text, parent)
+    local btn = create("TextButton", {
+        BackgroundColor3 = THEME.panel2,
+        Text = text,
+        Font = FONT_BOLD,
+        TextSize = 12,
+        TextColor3 = THEME.txt,
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(btn, 8)
+    local st = stroke(btn, THEME.line, 1, 0.2)
+
+    btn.MouseEnter:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = THEME.panel })
+        tween(st,  0.12, { Color = THEME.acc, Transparency = 0 })
+    end)
+    btn.MouseLeave:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = THEME.panel2 })
+        tween(st,  0.12, { Color = THEME.line, Transparency = 0.2 })
+    end)
+    return btn
+end
+
+local function createAccentButton(text, parent)
+    local btn = create("TextButton", {
+        BackgroundColor3 = THEME.acc,
+        Text = text,
+        Font = FONT_BLACK,
+        TextSize = 13,
+        TextColor3 = Color3.fromRGB(246, 240, 255),
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+    }, parent)
+    corner(btn, 8)
+    gradient(btn, THEME.acc, THEME.acc2, 90)
+    btn.MouseEnter:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = THEME.accHi })
+    end)
+    btn.MouseLeave:Connect(function()
+        tween(btn, 0.12, { BackgroundColor3 = THEME.acc })
+    end)
+    return btn
+end
+
+local hui = (gethui and gethui()) or PlayerGui
+local oldGui = hui:FindFirstChild("TAIGA HUB")
+if oldGui then oldGui:Destroy() end
+
+local ScreenGui = create("ScreenGui", {
+    Name = "TAIGA HUB",
+    ResetOnSpawn = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 250,
+}, hui)
+
+local Main, MainBar, MainIcon, MainTitle = createWindow("Main", 316, 477, "TAIGA HUB")
+Main.Position = UDim2.new(1, -340, 0.5, -238)
+Main.Parent = ScreenGui
+MainTitle.Size = UDim2.new(1, -140, 1, 0)
+
+
+-- purple marble background (static image, replaces the old nebula animation)
+UI.marble = {
+    id = 74286138965671,
+    labels = {},
+}
+UI.marble.image = "rbxthumb://type=Asset&id=" .. UI.marble.id .. "&w=420&h=420"
+
+function UI.applyMarble(img)
+    img.Image = UI.marble.image
+    UI.marble.labels[#UI.marble.labels + 1] = img
+end
+
+-- try to upgrade to the full-resolution image behind the Decal id
+task.spawn(function()
+    local ok, objs = pcall(function()
+        return game:GetObjects("rbxassetid://" .. UI.marble.id)
+    end)
+    if ok and type(objs) == "table" and objs[1] then
+        local o = objs[1]
+        local tex = ((o:IsA("Decal") or o:IsA("Texture")) and o.Texture)
+            or (o:IsA("ImageLabel") and o.Image)
+            or (o:FindFirstChildWhichIsA("Decal", true) and o:FindFirstChildWhichIsA("Decal", true).Texture)
+        if type(tex) == "string" and tex ~= "" then
+            UI.marble.image = tex
+            for _, l in ipairs(UI.marble.labels) do
+                if l.Parent then l.Image = tex end
+            end
+        end
+    end
+end)
+
+do
+    local bg = create("Frame", {
+        Name = "MarbleBg",
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.fromRGB(6, 2, 12),
+        BorderSizePixel = 0,
+        ZIndex = 0,
+        ClipsDescendants = true,
+    }, Main)
+    corner(bg, 20)
+
+    local img = create("ImageLabel", {
+        Name = "MarbleImage",
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScaleType = Enum.ScaleType.Crop,
+        ZIndex = 1,
+    }, bg)
+    corner(img, 20)
+    UI.applyMarble(img)
+
+    -- darken a little so buttons and text stay readable
+    corner(create("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.72,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, bg), 20)
+end
+
+local TestBtn = createButton("Test", MainBar)
+local SetBtn  = createButton("Settings", MainBar)
+TestBtn.Size = UDim2.fromOffset(40, 22); TestBtn.Position = UDim2.new(1, -132, 0.5, -11); TestBtn.TextSize = 10
+SetBtn.Size  = UDim2.fromOffset(52, 22); SetBtn.Position  = UDim2.new(1, -86,  0.5, -11); SetBtn.TextSize  = 10
+
+local expandedHeight = 477
+local collapsed = false
+
+do
+    local collapse = createButton("", MainBar)
+    collapse.Size = UDim2.fromOffset(22, 22)
+    collapse.Position = UDim2.new(1, -28, 0.5, -11)
+    corner(create("Frame", {
+        Size = UDim2.fromOffset(10, 2),
+        Position = UDim2.new(0.5, -5, 0.5, -1),
+        BackgroundColor3 = THEME.txt,
+        BorderSizePixel = 0,
+    }, collapse), 1)
+
+    local plus = create("Frame", {
+        Size = UDim2.fromOffset(2, 10),
+        Position = UDim2.new(0.5, -1, 0.5, -5),
+        BackgroundColor3 = THEME.txt,
+        BorderSizePixel = 0,
+        Visible = false,
+    }, collapse)
+    corner(plus, 1)
+
+    collapse.MouseButton1Click:Connect(function()
+        collapsed = not collapsed
+        plus.Visible = collapsed
+        tween(Main, 0.25, { Size = UDim2.fromOffset(316, collapsed and 158 or expandedHeight) })
+    end)
+end
+
+local content = create("Frame", {
+    Size = UDim2.new(1, -20, 1, -54),
+    Position = UDim2.fromOffset(10, 48),
+    BackgroundTransparency = 1,
+}, Main)
+create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, content)
+
+local statusLabel
+local setStatus
+
+do
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 32),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 1,
+    }, content)
+    corner(row, 9)
+    stroke(row, THEME.line, 1, 0.3)
+
+    local dot = create("Frame", {
+        Size = UDim2.fromOffset(8, 8),
+        Position = UDim2.new(0, 12, 0.5, -4),
+        BackgroundColor3 = THEME.sub,
+        BorderSizePixel = 0,
+    }, row)
+    corner(dot, 4)
+
+    statusLabel = label("starting...", 12, THEME.txt, FONT_BOLD, Enum.TextXAlignment.Left, row)
+    statusLabel.Size = UDim2.new(1, -32, 1, 0)
+    statusLabel.Position = UDim2.fromOffset(28, 0)
+    statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    setStatus = function(text, kind)
+        statusLabel.Text = text
+        local c = kind == "ok"   and THEME.ok
+              or  kind == "err"  and THEME.err
+              or  kind == "busy" and THEME.acc
+              or  kind == "wait" and THEME.warn
+              or  THEME.txt
+        statusLabel.TextColor3 = c
+        dot.BackgroundColor3 = c
+    end
+end
+
+do
+    local bufRow = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 2,
+    }, content)
+    corner(bufRow, 9)
+    stroke(bufRow, THEME.line, 1, 0.3)
+
+    UI.buf = label("CODE (0): Waiting for Admin...", 11, THEME.acc, FONT_BLACK, Enum.TextXAlignment.Left, bufRow)
+    UI.buf.Size = UDim2.new(1, -20, 1, 0)
+    UI.buf.Position = UDim2.fromOffset(10, 0)
+    UI.buf.TextTruncate = Enum.TextTruncate.AtEnd
+end
+
+local function createTripleRow(order, names)
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 31),
+        BackgroundTransparency = 1,
+        LayoutOrder = order,
+    }, content)
+    create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, row)
+    local list = {}
+    for i, name in ipairs(names) do
+        local b = createButton(name, row)
+        b.Size = UDim2.new(1/3, -4, 1, 0)
+        b.LayoutOrder = i
+        b.TextSize = 10
+        list[i] = b
+    end
+    return list
+end
+
+do
+    local a = createTripleRow(3, { "AUTO", "UNDO LAST", "CLEAR" })
+    UI.autoBtn, UI.undoBtn, UI.clrBtn = a[1], a[2], a[3]
+    UI.clrBtn.TextColor3 = THEME.err
+
+    local b = createTripleRow(4, { "SUBMIT", "MANUAL", "BANNER" })
+    UI.submitBtn, UI.manualBtn, UI.bannerBtn = b[1], b[2], b[3]
+
+    UI.feed = create("ScrollingFrame", {
+        Size = UDim2.new(1, 0, 0, 214),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = THEME.acc,
+        ScrollBarImageTransparency = 0.3,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        LayoutOrder = 5,
+    }, content)
+    corner(UI.feed, 9)
+    stroke(UI.feed, THEME.line, 1, 0.3)
+    create("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, UI.feed)
+    create("UIPadding", {
+        PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6),
+        PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6),
+    }, UI.feed)
+end
+
+local function createToggle(parent, order, text, initial, onChange)
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 31),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = order,
+    }, parent)
+    corner(row, 9)
+    stroke(row, THEME.line, 1, 0.3)
+
+    local lbl = label(text, 11, THEME.sub, FONT_BOLD, Enum.TextXAlignment.Left, row)
+    lbl.Size = UDim2.new(1, -56, 1, 0)
+    lbl.Position = UDim2.fromOffset(12, 0)
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local track = create("Frame", {
+        Size = UDim2.fromOffset(36, 18),
+        Position = UDim2.new(1, -44, 0.5, -9),
+        BackgroundColor3 = THEME.line,
+        BorderSizePixel = 0,
+    }, row)
+    corner(track, 9)
+
+    local knob = create("Frame", {
+        Size = UDim2.fromOffset(14, 14),
+        Position = UDim2.new(0, 2, 0.5, -7),
+        BackgroundColor3 = THEME.txt,
+        BorderSizePixel = 0,
+    }, track)
+    corner(knob, 7)
+
+    local state = initial
+    local function render()
+        tween(track, 0.16, { BackgroundColor3 = state and THEME.acc or THEME.line })
+        tween(knob, 0.16, { Position = UDim2.new(0, state and 20 or 2, 0.5, -7) }, Enum.EasingStyle.Back)
+        tween(lbl,  0.16, { TextColor3 = state and THEME.txt or THEME.sub })
+    end
+    render()
+
+    local hit = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "" }, row)
+    hit.MouseButton1Click:Connect(function()
+        state = not state
+        render()
+        if onChange then onChange(state) end
+    end)
+    return row
+end
+
+do
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 31),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 14,
+    }, content)
+    corner(row, 9)
+    stroke(row, THEME.line, 1, 0.3)
+
+    local lbl = label("EVENTS", 11, THEME.sub, FONT_BOLD, Enum.TextXAlignment.Left, row)
+    lbl.Size = UDim2.new(1, -104, 1, 0)
+    lbl.Position = UDim2.fromOffset(11, 0)
+
+    local blockAll = createButton("BLOCK ALL", row)
+    blockAll.Size = UDim2.fromOffset(88, 24)
+    blockAll.Position = UDim2.new(1, -97, 0.5, -12)
+    blockAll.TextSize = 10
+
+    local busy = false
+    local lastKey = nil
+    local pendingMsg, pendingKind
+    local blockedUntil = 0
+
+    local function render()
+        local blocked = os.clock() < blockedUntil
+        local key = tostring(eventBlock.ready) .. tostring(blocked)
+        if key == lastKey then return end
+        lastKey = key
+        blockAll.Text = blocked and "BLOCKED" or "BLOCK ALL"
+        blockAll.TextColor3 = not eventBlock.ready and THEME.sub
+            or blocked and THEME.ok or THEME.txt
+    end
+
+    blockAll.MouseButton1Click:Connect(function()
+        if busy then return end
+        if not eventBlock.ready then
+            setStatus("events: " .. tostring(eventBlock.why), "err")
+            return
+        end
+        busy = true
+        setStatus("blocking events...", "busy")
+        task.spawn(function()
+            local ok, a, b = pcall(eventBlock.Block)
+            if ok and a then
+                pendingMsg, pendingKind = (b or "blocked"), "ok"
+            else
+                pendingMsg, pendingKind = "events: " .. tostring(b or a), "err"
+            end
+            busy = false
+        end)
+    end)
+
+    task.spawn(function()
+        while row.Parent do
+            if pendingMsg then
+                local msg, kind = pendingMsg, pendingKind
+                pendingMsg, pendingKind = nil, nil
+                if kind == "ok" then blockedUntil = os.clock() + 1 end
+                pcall(setStatus, msg, kind)
+            end
+            pcall(render)
+            task.wait(0.2)
+        end
+    end)
+    render()
+end
+
+-- credits row (below EVENTS)
+do
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 24),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 15,
+    }, content)
+    corner(row, 9)
+    stroke(row, THEME.acc2, 1, 0.5)
+
+    local credit = label("", 11, THEME.sub, FONT_MED, Enum.TextXAlignment.Center, row)
+    credit.Size = UDim2.fromScale(1, 1)
+    credit.RichText = true
+    credit.Text = '<font color="rgb(150,138,152)">Credits: </font>'
+        .. '<font color="rgb(190,142,255)"><b>Taigaa_99</b></font>'
+end
+
+local SettingsWindow, SettingsBar
+local settingsContent
+local openSettings, openAutoBuy, stopAutoBuy
+
+do
+    SettingsWindow, SettingsBar = createWindow("Settings", 300, 140, "SETTINGS")
+    SettingsWindow.Visible = false
+    SettingsWindow.Parent = ScreenGui
+
+    local close = createButton("X", SettingsBar)
+    close.Size = UDim2.fromOffset(22, 22)
+    close.Position = UDim2.new(1, -28, 0.5, -11)
+    close.TextSize = 12
+    close.MouseButton1Click:Connect(function() SettingsWindow.Visible = false end)
+
+    settingsContent = create("Frame", {
+        Size = UDim2.new(1, -20, 1, -60),
+        Position = UDim2.fromOffset(10, 50),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, SettingsWindow)
+    create("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, settingsContent)
+
+    createToggle(settingsContent, 1, "CHAT LISTEN", S.saintChat, function(v)
+        S.saintChat = v
+        _G.__RdmCfgSet("sn_chat", v)
+    end)
+
+    local autoBuyRow = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 31),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 3,
+    }, settingsContent)
+    corner(autoBuyRow, 9)
+    stroke(autoBuyRow, THEME.line, 1, 0.3)
+
+    local lbl = label("AUTO BUY", 11, THEME.sub, FONT_BOLD, Enum.TextXAlignment.Left, autoBuyRow)
+    lbl.Size = UDim2.new(1, -70, 1, 0)
+    lbl.Position = UDim2.fromOffset(12, 0)
+
+    local open = createButton("OPEN", autoBuyRow)
+    open.Size = UDim2.fromOffset(52, 22)
+    open.Position = UDim2.new(1, -60, 0.5, -11)
+    open.TextSize = 10
+    open.MouseButton1Click:Connect(function()
+        SettingsWindow.Visible = false
+        if openAutoBuy then openAutoBuy() end
+    end)
+end
+
+do
+    openSettings = function()
+        if touchOnly then
+            SettingsWindow.Position = UDim2.new(0.5,
+                -math.floor(SettingsWindow.AbsoluteSize.X / 2), 0.5,
+                -math.floor(SettingsWindow.AbsoluteSize.Y / 2))
+        else
+            local p = Main.Position
+            SettingsWindow.Position = UDim2.new(p.X.Scale, p.X.Offset - SettingsWindow.AbsoluteSize.X - 10, p.Y.Scale, p.Y.Offset)
+        end
+        SettingsWindow.Visible = true
+    end
+
+    SetBtn.MouseButton1Click:Connect(function()
+        if not SettingsWindow.Visible then
+            openSettings()
+        else
+            SettingsWindow.Visible = false
+        end
+    end)
+end
+
+-- test sender (Traced's test: fires the game's own announcement remote)
+local findNotificationRemote
+
+do
+    local function remoteInstancesOf(func)
+        if not getupvalues_ then return {} end
+        local ok, ups = pcall(getupvalues_, func)
+        local out = {}
+        if ok and ups then
+            for _, v in pairs(ups) do
+                if typeof(v) == "Instance"
+                   and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction") or v:IsA("UnreliableRemoteEvent"))
+                   and v.Parent == Net then
+                    table.insert(out, v)
+                end
+            end
+        end
+        return out
+    end
+
+    findNotificationRemote = function()
+        local ok, mod = pcall(function()
+            return require(ReplicatedStorage.Controllers:FindFirstChild("NotificationController", true))
+        end)
+        if ok and type(mod) == "table" and type(mod.Start) == "function" then
+            return remoteInstancesOf(mod.Start)[1]
+        end
+    end
+end
+
+-- the test announcement is shown as this Roblox user id
+local TEST_USER_ID = 4963435981
+
+local notifyRemote
+local testWindow, testTextBox
+do
+    local testTitleRow
+    testWindow, testTitleRow = createWindow("Test", 300, 178, "TEST CODE")
+    testWindow.Visible = false
+    testWindow.Parent = ScreenGui
+
+    local close = createButton("X", testTitleRow)
+    close.Size = UDim2.fromOffset(22, 22)
+    close.Position = UDim2.new(1, -28, 0.5, -11)
+    close.TextSize = 12
+    close.MouseButton1Click:Connect(function() testWindow.Visible = false end)
+
+    local body = create("Frame", {
+        Size = UDim2.new(1, -24, 1, -58),
+        Position = UDim2.fromOffset(12, 50),
+        BackgroundTransparency = 1,
+    }, testWindow)
+    create("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+    local box = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 54),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 1,
+    }, body)
+    corner(box, 9)
+    stroke(box, THEME.line, 1, 0.3)
+
+    local heading = label("MESSAGE", 9, THEME.acc, FONT_BLACK, Enum.TextXAlignment.Left, box)
+    heading.Size = UDim2.new(1, -16, 0, 12)
+    heading.Position = UDim2.fromOffset(11, 6)
+
+    testTextBox = create("TextBox", {
+        Size = UDim2.new(1, -18, 0, 26),
+        Position = UDim2.fromOffset(9, 20),
+        BackgroundColor3 = THEME.input,
+        Text = "",
+        PlaceholderText = "type a fake announcement...",
+        PlaceholderColor3 = THEME.sub,
+        Font = FONT_BLACK,
+        TextSize = 13,
+        TextColor3 = THEME.txt,
+        ClearTextOnFocus = false,
+        BorderSizePixel = 0,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, box)
+    corner(testTextBox, 7)
+
+    local tbStroke = stroke(testTextBox, THEME.line, 1.2, 0.25)
+    create("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9) }, testTextBox)
+    testTextBox.Focused:Connect(function() tween(tbStroke, 0.12, { Color = THEME.acc, Transparency = 0 }) end)
+    testTextBox.FocusLost:Connect(function() tween(tbStroke, 0.12, { Color = THEME.line, Transparency = 0.25 }) end)
+
+    local row = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 34),
+        BackgroundTransparency = 1,
+        LayoutOrder = 2,
+    }, body)
+    local testCode = createButton("TEST CODE", row)
+    testCode.Size = UDim2.new(0.4, -4, 1, 0)
+
+    local sendBtn = createAccentButton("SEND", row)
+    sendBtn.Size = UDim2.new(0.6, -4, 1, 0)
+    sendBtn.Position = UDim2.new(0.4, 4, 0, 0)
+
+    local info = label("", 10, THEME.sub, FONT_MED, Enum.TextXAlignment.Left, body)
+    info.Size = UDim2.new(1, -4, 0, 14)
+    info.LayoutOrder = 3
+
+    local function send(text)
+        local clean = trim(text)
+        if clean == "" then
+            info.Text = "nothing to send"
+            info.TextColor3 = THEME.err
+            return
+        end
+        if not notifyRemote then
+            local okR, r = pcall(findNotificationRemote)
+            if okR then notifyRemote = r end
+        end
+        if not (notifyRemote and typeof(firesignal) == "function") then
+            local ok = _G.LocalAnnounce and pcall(_G.LocalAnnounce, clean, 5)
+            info.Text = ok and ("local test: " .. clean) or "announce failed"
+            info.TextColor3 = ok and THEME.ok or THEME.err
+            return
+        end
+        local ok = pcall(firesignal, notifyRemote.OnClientEvent, clean, nil, nil, "Top", TEST_USER_ID)
+        info.Text = ok and ("fired: " .. clean) or "firesignal failed"
+        info.TextColor3 = ok and THEME.ok or THEME.err
+    end
+
+    -- Enter/SEND sonrasi kutuyu tekrar odakla (olay bittikten sonra)
+    local function refocus()
+        task.delay(0.1, function()
+            if testWindow.Visible and testTextBox.Parent and not UserInputService:GetFocusedTextBox() then
+                testTextBox:CaptureFocus()
+            end
+        end)
+    end
+
+    local function submitBox()
+        local text = testTextBox.Text
+        testTextBox.Text = ""
+        refocus()
+        send(text)
+    end
+
+    sendBtn.MouseButton1Click:Connect(submitBox)
+    testTextBox.FocusLost:Connect(function(enter)
+        if enter then submitBox() end
+    end)
+    testCode.MouseButton1Click:Connect(function()
+        send("Use Code...")
+    end)
+
+    TestBtn.MouseButton1Click:Connect(function()
+        if testWindow.Visible then
+            testWindow.Visible = false
+            return
+        end
+        if touchOnly then
+            testWindow.Position = UDim2.new(0.5,
+                -math.floor(testWindow.AbsoluteSize.X / 2), 0.5,
+                -math.floor(testWindow.AbsoluteSize.Y / 2))
+        else
+            local p = Main.Position
+            testWindow.Position = UDim2.new(p.X.Scale, p.X.Offset - testWindow.AbsoluteSize.X - 10, p.Y.Scale,
+                p.Y.Offset + Main.AbsoluteSize.Y - testWindow.AbsoluteSize.Y)
+        end
+        testWindow.Visible = true
+    end)
+end
+
+local autoBuyState
+
+do
+    autoBuyState = {
+        Enabled = false,
+        Connections = {},
+        Game = nil, Animals = nil, Mutations = nil, Traits = nil,
+        Tried = false,
+        Models = {},
+        PromptConnections = {},
+        Heartbeat = nil,
+        LastPrompt = nil,
+        LastPromptAt = 0,
+        WasNearest = false,
+    }
+
+    local function getUpvalueByIndex(fn, idx)
+        local getUpvalue_ = debug and debug.getupvalue or getupvalue
+        local a, b = getUpvalue_(fn, idx)
+        return b ~= nil and b or a
+    end
+
+    local function hasNumericKey(tbl, key)
+        for _, v in pairs(tbl) do
+            if type(v) == "table" and tonumber(rawget(v, key)) ~= nil then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function discoverShared()
+        if autoBuyState.Tried then return end
+        autoBuyState.Tried = true
+
+        local shared = ReplicatedStorage:FindFirstChild("Shared")
+        if not shared then return end
+        local animals = shared:FindFirstChild("Animals")
+        if not animals then return end
+
+        local ok, mod = pcall(require, animals)
+        if not ok or type(mod) ~= "table" then return end
+
+        local gen = rawget(mod, "GetGeneration")
+        if type(gen) ~= "function" then return end
+
+        for i = 1, 20 do
+            local ok2, up = pcall(getUpvalueByIndex, gen, i)
+            if ok2 and type(up) == "table" then
+                local gameTbl = rawget(up, "Game")
+                if not autoBuyState.Game and type(gameTbl) == "table"
+                   and tonumber(rawget(gameTbl, "AnimalGanerationModifier")) then
+                    autoBuyState.Game = up
+                elseif not autoBuyState.Traits and hasNumericKey(up, "MultiplierModifier") then
+                    autoBuyState.Traits = up
+                elseif not autoBuyState.Mutations and hasNumericKey(up, "Modifier") then
+                    autoBuyState.Mutations = up
+                elseif not autoBuyState.Animals
+                       and (hasNumericKey(up, "Generation") or hasNumericKey(up, "Price")) then
+                    autoBuyState.Animals = up
+                end
+            end
+        end
+    end
+
+    local function computeIncome(index, mutation, traits)
+        local animal = autoBuyState.Animals and rawget(autoBuyState.Animals, index)
+        if type(animal) ~= "table" then return nil, nil end
+
+        local gen = tonumber(rawget(animal, "Generation"))
+        if not gen then
+            local g = autoBuyState.Game
+            if g then
+                g = tonumber(rawget(rawget(autoBuyState.Game, "Game") or {}, "AnimalGanerationModifier"))
+            end
+            gen = (tonumber(rawget(animal, "Price")) or 0) * (g or 0)
+        end
+
+        local mult = 1
+        if mutation and autoBuyState.Mutations then
+            local m = rawget(autoBuyState.Mutations, mutation)
+            if type(m) == "table" then mult = 1 + (tonumber(rawget(m, "Modifier")) or 0) end
+        end
+
+        local sleepy = false
+        if type(traits) == "table" and autoBuyState.Traits then
+            for _, t in ipairs(traits) do
+                if t == "Sleepy" then
+                    sleepy = true
+                else
+                    local d = rawget(autoBuyState.Traits, t)
+                    if type(d) == "table" then
+                        mult = mult + (tonumber(rawget(d, "MultiplierModifier")) or 0)
+                    end
+                end
+            end
+        end
+
+        local total = gen * mult
+        if sleepy then total = total * 0.5 end
+        return math.round(total), animal
+    end
+
+    local function registerModel(m)
+        if m:IsA("Model") and m:GetAttribute("Index") ~= nil then
+            autoBuyState.Models[m] = true
+        end
+    end
+
+    local function findPrompt(model)
+        local prim = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+        if not prim then return nil end
+        local att = prim:FindFirstChildOfClass("Attachment")
+        att = att and att:FindFirstChildOfClass("ProximityPrompt")
+        if att and att.Enabled and att.ActionText == "Purchase" then
+            return att, prim
+        end
+    end
+
+    local function findNearest()
+        local c = localPlayer.Character
+        c = c and c:FindFirstChild("HumanoidRootPart")
+        if not c then return nil, nil, math.huge end
+
+        local bestDist = math.huge
+        local bestModel, bestPrompt
+        for model in pairs(autoBuyState.Models) do
+            if model.Parent == workspace then
+                local prompt, part = findPrompt(model)
+                if prompt then
+                    local dist = (c.Position - part.Position).Magnitude
+                    if dist < bestDist then
+                        bestDist = dist
+                        bestModel = model
+                        bestPrompt = prompt
+                    end
+                end
+            else
+                autoBuyState.Models[model] = nil
+            end
+        end
+        return bestModel, bestPrompt, bestDist
+    end
+
+    local function formatNum(n)
+        local num = tonumber(n)
+        if not num then return tostring(n or "---") end
+        local abs = math.abs(num)
+        for _, pair in ipairs({
+            { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" },
+        }) do
+            if pair[1] <= abs then
+                local v = num / pair[1]
+                return string.format(v >= 100 and "%.0f%s" or "%.1f%s", v, pair[2])
+            end
+        end
+        if num % 1 == 0 then return tostring(math.floor(num)) end
+        return string.format("%.1f", num)
+    end
+
+    local function firePrompt(prompt)
+        if not prompt or not prompt.Parent or not prompt.Enabled then
+            return false, "prompt gone"
+        end
+        if type(fireproximityprompt) == "function" then
+            local ok = pcall(fireproximityprompt, prompt)
+            return ok, ok and nil or "fire failed"
+        end
+        local ok = pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(math.max(prompt.HoldDuration, 0.05) + 0.05)
+            prompt:InputHoldEnd()
+        end)
+        return ok, ok and nil or "hold failed"
+    end
+
+    local function stopListening()
+        for _, c in ipairs(autoBuyState.PromptConnections) do
+            pcall(function() c:Disconnect() end)
+        end
+        autoBuyState.PromptConnections = {}
+        autoBuyState.Models = {}
+        autoBuyState.Heartbeat = nil
+    end
+
+    local function startListening()
+        if #autoBuyState.PromptConnections > 0 then return end
+        discoverShared()
+
+        for _, m in ipairs(workspace:GetChildren()) do registerModel(m) end
+        autoBuyState.PromptConnections[#autoBuyState.PromptConnections + 1] = workspace.ChildAdded:Connect(registerModel)
+        autoBuyState.PromptConnections[#autoBuyState.PromptConnections + 1] = workspace.ChildRemoved:Connect(function(m)
+            autoBuyState.Models[m] = nil
+        end)
+        autoBuyState.PromptConnections[#autoBuyState.PromptConnections + 1] = RunService.Heartbeat:Connect(function(dt)
+            if autoBuyState.Heartbeat then autoBuyState.Heartbeat(dt) end
+        end)
+    end
+
+    local win, titleRow = createWindow("AutoBuy", 300, 306, "AUTO BUY")
+    win.Visible = false
+    win.Parent = ScreenGui
+
+    local close = createButton("X", titleRow)
+    close.Size = UDim2.fromOffset(22, 22)
+    close.Position = UDim2.new(1, -28, 0.5, -11)
+    close.TextSize = 12
+    close.MouseButton1Click:Connect(function()
+        win.Visible = false
+        if openSettings then openSettings() end
+    end)
+
+    local body = create("Frame", {
+        Size = UDim2.new(1, -24, 1, -58),
+        Position = UDim2.fromOffset(12, 50),
+        BackgroundTransparency = 1,
+    }, win)
+    create("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+    local statusRow = create("Frame", {
+        Size = UDim2.new(1, 0, 0, 32),
+        BackgroundColor3 = THEME.panel,
+        BackgroundTransparency = 0.1,
+        BorderSizePixel = 0,
+        LayoutOrder = 1,
+    }, body)
+    corner(statusRow, 9)
+    stroke(statusRow, THEME.line, 1, 0.3)
+
+    local statusDot = create("Frame", {
+        Size = UDim2.fromOffset(8, 8),
+        Position = UDim2.new(0, 12, 0.5, -4),
+        BackgroundColor3 = THEME.line,
+        BorderSizePixel = 0,
+    }, statusRow)
+    corner(statusDot, 4)
+
+    local statusLabel = label("idle", 12, THEME.sub, FONT_BOLD, Enum.TextXAlignment.Left, statusRow)
+    statusLabel.Size = UDim2.new(1, -32, 1, 0)
+    statusLabel.Position = UDim2.fromOffset(28, 0)
+    statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local function setStatus(text, kind)
+        statusLabel.Text = text
+        local c = kind == "ok"   and THEME.ok
+              or  kind == "err"  and THEME.err
+              or  kind == "busy" and THEME.acc
+              or  kind == "wait" and THEME.warn
+              or  THEME.sub
+        statusLabel.TextColor3 = c
+        statusDot.BackgroundColor3 = c
+    end
+
+    createToggle(body, 2, "AUTO BUY", false, function(enabled)
+        autoBuyState.Enabled = enabled
+        if enabled then startListening() else stopListening() end
+        if not enabled then
+            setStatus("idle", nil)
+        else
+            setStatus("armed - looking for a buy...", "wait")
+        end
+    end)
+
+    local heading = label("NEAREST BUYABLE", 9, THEME.acc, FONT_BLACK, Enum.TextXAlignment.Left, body)
+    heading.Size = UDim2.new(1, 0, 0, 14)
+    heading.LayoutOrder = 3
+
+    local function stat(order, text, color, size)
+        local lbl = label(text, 11, color or THEME.sub, FONT_BOLD, Enum.TextXAlignment.Left, body)
+        lbl.Size = UDim2.new(1, 0, 0, size or 16)
+        lbl.LayoutOrder = order
+        lbl.TextTruncate = Enum.TextTruncate.AtEnd
+        return lbl
+    end
+
+    local nameLbl   = stat(4, "Name: ---", THEME.txt)
+    local incomeLbl = stat(5, "Income: --- /sec", THEME.acc)
+    local rarLbl    = stat(6, "Rarity: ---")
+    local mutLbl    = stat(7, "Mutation: ---")
+    local traitsLbl = stat(8, "Traits: ---", THEME.sub, 30)
+    traitsLbl.TextWrapped = true
+    traitsLbl.TextYAlignment = Enum.TextYAlignment.Top
+    local distLbl = stat(9, "Distance: ---", THEME.sub, 14)
+    distLbl.TextSize = 9
+
+    local function clearStats()
+        nameLbl.Text   = "Name: ---"
+        incomeLbl.Text = "Income: --- /sec"
+        rarLbl.Text    = "Rarity: ---"
+        mutLbl.Text    = "Mutation: ---"
+        traitsLbl.Text = "Traits: ---"
+        distLbl.Text   = "Distance: ---"
+    end
+
+    local function renderStats(model, prompt, distance)
+        if not (model and prompt) then
+            clearStats()
+            return
+        end
+
+        local index    = model:GetAttribute("Index")
+        local mutation = model:GetAttribute("Mutation")
+        local traitsAttr = model:GetAttribute("Traits")
+
+        local traits
+        if type(traitsAttr) == "string" and traitsAttr ~= "" then
+            traits = { traitsAttr }
+        else
+            traits = traitsAttr
+        end
+
+        local income, animal = computeIncome(index, mutation, traits)
+        local price = animal and rawget(animal, "Price")
+
+        nameLbl.Text = "Name: " .. tostring(
+            (animal and rawget(animal, "DisplayName"))
+            or index or prompt.ObjectText or "---")
+            .. (price and (" ($" .. formatNum(price) .. ")") or "")
+
+        incomeLbl.Text = "Income: " .. formatNum(income) .. " /sec"
+        rarLbl.Text    = "Rarity: " .. tostring(animal and rawget(animal, "Rarity") or "---")
+        mutLbl.Text    = "Mutation: " .. tostring(mutation or "---")
+        traitsLbl.Text = "Traits: " .. (type(traits) == "table" and #traits > 0 and table.concat(traits, ", ") or "---")
+        distLbl.Text   = string.format("Distance: %.1f studs", distance)
+    end
+
+    autoBuyState.Heartbeat = function(dt)
+        if not autoBuyState.Enabled then
+            if autoBuyState.WasNearest then
+                clearStats()
+                autoBuyState.WasNearest = false
+            end
+            return
+        end
+
+        autoBuyState.Accum = (autoBuyState.Accum or 0) + dt
+        if autoBuyState.Accum < 0.2 then return end
+        autoBuyState.Accum = 0
+
+        local model, prompt, dist = findNearest()
+        renderStats(model, prompt, dist)
+        autoBuyState.WasNearest = prompt ~= nil
+
+        if not prompt then
+            setStatus("no buy prompt in range", "wait")
+            return
+        end
+
+        if dist > (prompt.MaxActivationDistance or 10) + 2 then
+            setStatus("move closer to buy", "wait")
+            return
+        end
+
+        local now = os.clock()
+        if prompt ~= autoBuyState.LastPrompt or now - autoBuyState.LastPromptAt >= 1.2 then
+            autoBuyState.LastPrompt = prompt
+            autoBuyState.LastPromptAt = now
+            setStatus("buying...", "busy")
+            task.spawn(function()
+                local ok, err = firePrompt(prompt)
+                if ok then
+                    setStatus("bought!", "ok")
+                elseif autoBuyState.Enabled then
+                    setStatus(err or "buy failed", "err")
+                end
+            end)
+        end
+    end
+
+    openAutoBuy = function()
+        if touchOnly then
+            win.Position = UDim2.new(0.5, -math.floor(win.AbsoluteSize.X / 2), 0.5, -math.floor(win.AbsoluteSize.Y / 2))
+        else
+            local p = Main.Position
+            win.Position = UDim2.new(p.X.Scale, p.X.Offset - win.AbsoluteSize.X - 10, p.Y.Scale, p.Y.Offset)
+        end
+        win.Visible = true
+    end
+
+    stopAutoBuy = function()
+        autoBuyState.Enabled = false
+        stopListening()
+        for _, c in ipairs(autoBuyState.Connections) do
+            pcall(function() c:Disconnect() end)
+        end
+        autoBuyState.Connections = {}
+    end
+end
+
+-- ============================================================
+-- Sniper engine (listening logic): scans on-screen banners + chat,
+-- builds the code from parts, auto-adds, auto-submits.
+-- ============================================================
+do
+local pg = PlayerGui
+local U = UserInputService
+local C = game:GetService("TextChatService")
+local bufLbl, scroll = UI.buf, UI.feed
+local conns = S.conns
+
+local function ours(o)
+    return o:IsDescendantOf(ScreenGui)
+end
+
+local function isBannedText(s)
+if not s or s==""then return true end
+local compact=normLower(s):gsub("[^%w]","")
+if compact=="mimiche"
+or compact=="mimicheai"
+or compact=="ai"
+or compact=="aimimiche"
+or compact=="usecode"
+or compact=="system"then
+return true
+end
+return false
+end
+local function hasCodeWord(s)
+s=normLower(s or"")
+return s:find("code",1,true)~=nil or s:find("kod",1,true)~=nil
+end
+-- Sadece kod kutusu: once ad/placeholder, yoksa ust klasor adi, o da yoksa secili kutu
+local function scanCodeBoxes()
+local direct,byParent={},{}
+for _,g in ipairs(pg:GetChildren())do
+if g:IsA("ScreenGui")and g~=ScreenGui then
+for _,e in ipairs(g:GetDescendants())do
+if e:IsA("TextBox")and e.TextEditable then
+if hasCodeWord(e.PlaceholderText)or hasCodeWord(e.Name)then
+direct[#direct+1]=e
+else
+local node=e.Parent
+while node and node~=pg do
+if hasCodeWord(node.Name)then byParent[#byParent+1]=e break end
+node=node.Parent
+end
+end
+end
+end
+end
+end
+if #direct>0 then return direct end
+if #byParent>0 then return byParent end
+local focused=U:GetFocusedTextBox()
+if focused and focused:IsDescendantOf(pg)and not focused:IsDescendantOf(ScreenGui)and focused.TextEditable then
+return {focused}
+end
+return {}
+end
+local boxCache,boxScanAt=nil,0
+local function looksLikeCodeBox(e)
+local ph=normLower(e.PlaceholderText or"")
+local nm=normLower(e.Name)
+return ph:find("code",1,true)or ph:find("kod",1,true)or nm:find("code",1,true)or nm:find("kod",1,true)
+end
+local function getAllCodeBoxes()
+local now=os.clock()
+if boxCache then
+local ok,hasCode=true,false
+for _,b in ipairs(boxCache)do
+if not b.Parent or not b:IsDescendantOf(pg)then
+ok=false
+break
+end
+if looksLikeCodeBox(b)then hasCode=true end
+end
+if ok and(hasCode or now-boxScanAt<0.25)then return boxCache end
+end
+boxCache=scanCodeBoxes()
+boxScanAt=now
+return boxCache
+end
+local function syncTargetBox(txt)
+local upperTxt=tostring(txt or""):upper()
+local boxes=getAllCodeBoxes()
+for i=1,#boxes do
+pcall(function()
+boxes[i].Text=""
+boxes[i].Text=upperTxt
+end)
+end
+if setclipboard then
+pcall(setclipboard,upperTxt)
+end
+end
+local onCodeWritten
+local function applyDirectCode(fullCode)
+if not fullCode or fullCode==""or isBannedText(fullCode)then return end
+local upperCode=fullCode:gsub(":",""):upper()
+if upperCode==""or isBannedText(upperCode)then return end
+table.clear(S.parts)
+table.insert(S.parts,upperCode)
+S.merged=upperCode
+bufLbl.Text="CODE (DIRECT): "..S.merged
+syncTargetBox(S.merged)
+if onCodeWritten then onCodeWritten(true)end
+end
+local function applyCode(codeText)
+if not codeText or codeText==""then return end
+local cleanPart=codeText:gsub("%s+",""):gsub(":",""):upper()
+if cleanPart==""or isBannedText(cleanPart)then return end
+table.insert(S.parts,cleanPart)
+S.lastPartAt=os.clock()
+S.merged=table.concat(S.parts,"")
+bufLbl.Text="CODE ("..#S.parts.."): "..S.merged
+syncTargetBox(S.merged)
+if onCodeWritten then onCodeWritten(false)end
+end
+
+local orderCounter = 0
+
+S.refresh = nil
+local TOG = {
+    autoAdd     = { UI.autoBtn,   "AUTO",   "sn_autoAdd" },
+    autoSubmit  = { UI.submitBtn, "SUBMIT", "sn_autoSubmit" },
+    manual      = { UI.manualBtn, "MANUAL", "sn_manual" },
+    saintBanner = { UI.bannerBtn, "BANNER", "sn_banner" },
+}
+S.refresh = function()
+    for name, t in pairs(TOG) do
+        local on = S[name]
+        t[1].Text = t[2] .. (on and ": ON" or ": OFF")
+        t[1].TextColor3 = on and THEME.acc or THEME.sub
+    end
+end
+S.toggle = function(name)
+    local t = TOG[name]
+    if not t then return end
+    S[name] = not S[name]
+    _G.__RdmCfgSet(t[3], S[name])
+    S.refresh()
+    if name == "saintBanner" then
+        setStatus(S.saintBanner and "BANNER ON" or "BANNER STOPPED", S.saintBanner and "ok" or "wait")
+    end
+end
+for name, t in pairs(TOG) do
+    t[1].MouseButton1Click:Connect(function() S.toggle(name) end)
+end
+S.refresh()
+
+UI.undoBtn.MouseButton1Click:Connect(function()
+    if #S.parts > 0 then
+        table.remove(S.parts)
+        S.merged = table.concat(S.parts, "")
+        bufLbl.Text = "CODE (" .. #S.parts .. "): " .. (S.merged ~= "" and S.merged or "Empty")
+        syncTargetBox(S.merged)
+    end
+end)
+
+local function clearAllData()
+    table.clear(S.parts)
+    S.merged = ""
+    S.sent = false
+    S.openUntil = 0
+    table.clear(S.seen)
+    S.rowCount = 0
+    orderCounter = 0
+    bufLbl.Text = "CODE (0): Cleared"
+    syncTargetBox("")
+    for _, ch in ipairs(scroll:GetChildren()) do
+        if ch:IsA("TextButton") then ch:Destroy() end
+    end
+end
+UI.clrBtn.MouseButton1Click:Connect(clearAllData)
+S.clear = clearAllData
+
+local getconnections_=getconnections or(debug and debug.getconnections)
+local okVIM,VIM=pcall(function()return game:GetService("VirtualInputManager")end)
+if not okVIM then VIM=nil end
+local BUTTON_WORDS={"redeem","submit","confirm","enter","claim","onayla","kullan","gonder","gönder"}
+local function isCodeBox(e)
+local ph=normLower(e.PlaceholderText or"")
+local nm=normLower(e.Name)
+return ph:find("code",1,true)or ph:find("kod",1,true)or nm:find("code",1,true)or nm:find("kod",1,true)
+end
+local btnCache,noBtnUntil={},{}
+local function findRedeemButton(box)
+local cached=btnCache[box]
+if cached and cached.Parent and cached.Visible then return cached end
+if noBtnUntil[box]and os.clock()<noBtnUntil[box]then return nil end
+local node=box.Parent
+for _=1,3 do
+if not node or node==pg then break end
+local btns={}
+for _,d in ipairs(node:GetDescendants())do
+if(d:IsA("TextButton")or d:IsA("ImageButton"))and d.Visible and not ours(d)then
+btns[#btns+1]=d
+end
+end
+for _,w in ipairs(BUTTON_WORDS)do
+for _,d in ipairs(btns)do
+local label=(d:IsA("TextButton")and d.Text or"").." "..d.Name
+local exactGir=false
+for _,t in ipairs(d:GetDescendants())do
+if t:IsA("TextLabel")and t.Visible then
+label=label.." "..t.Text
+if normLower(t.Text)=="gir"then exactGir=true end
+end
+end
+if d:IsA("TextButton")and normLower(d.Text)=="gir"then exactGir=true end
+label=normLower(label)
+if label:find(w,1,true)or exactGir then
+btnCache[box]=d
+return d
+end
+end
+end
+node=node.Parent
+end
+noBtnUntil[box]=os.clock()+3
+return nil
+end
+local function pressButton(btn)
+if getconnections_ then
+for _,sigName in ipairs({"Activated","MouseButton1Click","MouseButton1Down","MouseButton1Up"})do
+local okc,conns=pcall(getconnections_,btn[sigName])
+if okc and type(conns)=="table"and#conns>0 then
+for _,c in ipairs(conns)do
+pcall(function()
+if c.Fire then c:Fire()else c.Function()end
+end)
+end
+return true
+end
+end
+end
+-- Arka planda: fare/dokunma taklidi yok, sadece buton sinyali
+if typeof(firesignal)=="function"then
+return (pcall(firesignal,btn.Activated))
+end
+return false
+end
+local function fireFocusLost(b)
+if not getconnections_ then return false end
+local okc,conns=pcall(getconnections_,b.FocusLost)
+if not okc or type(conns)~="table"or#conns==0 then return false end
+for _,c in ipairs(conns)do
+pcall(function()
+if c.Fire then c:Fire(true,nil)else c.Function(true,nil)end
+end)
+end
+return true
+end
+local function pressSubmit()
+local boxes=getAllCodeBoxes()
+local picked={}
+for _,b in ipairs(boxes)do
+if b.Visible and isCodeBox(b)then picked[#picked+1]=b end
+end
+if#picked==0 then picked=boxes end
+local clicked=false
+for _,b in ipairs(picked)do
+local okb,pressedOk=pcall(function()
+local found=findRedeemButton(b)
+if found and pressButton(found)then return true end
+return false
+end)
+if okb and pressedOk then
+clicked=true
+break
+end
+end
+local ms=math.floor((os.clock()-(S.detectedAt or os.clock()))*1000)
+setStatus((clicked and"CLICK "or"BUTON YOK ")..S.merged.."  "..ms.."ms")
+end
+local SUBMIT_GAP=0.06
+local lastSubmit=0
+local pressing,pressAgain=false,false
+local function submitNow()
+if pressing then
+pressAgain=true
+return
+end
+pressing=true
+task.spawn(function()
+repeat
+pressAgain=false
+local wait_t=SUBMIT_GAP-(os.clock()-lastSubmit)
+if wait_t>0 then task.wait(wait_t)end
+lastSubmit=os.clock()
+pcall(pressSubmit)
+until not pressAgain
+pressing=false
+end)
+end
+S.holdSubmit=false
+onCodeWritten=function(direct)
+if not S.autoSubmit or S.holdSubmit then return end
+if direct then
+S.sent=true
+S.openUntil=0
+submitNow()
+elseif S.manual then
+submitNow()
+end
+end
+local CONNECT={is=true,are=true,was=true,will=true,be=true,now=true,today=true,["and"]=true}
+local FILLER={["and"]=true,["then"]=true,["next"]=true,["the"]=true}
+local function isResultText(low)
+for _,p in ipairs({"invalid","doesn","not exist","redeemed","already","success","expired","not valid","too fast","cooldown","enjoy","received","claimed"})do
+if low:find(p,1,true)then return true end
+end
+return false
+end
+local function triggerTail(text)
+local clean=stripRich(text)
+if isResultText(clean:lower())then return nil end
+local toks={}
+for pos,word in clean:gmatch("()([%w_']+)")do
+toks[#toks+1]={lw=word:lower(),s=pos}
+end
+local k
+for i=#toks,1,-1 do
+if toks[i].lw=="code"or toks[i].lw=="codes"then
+k=i
+break
+end
+end
+if not k then
+for i=1,#toks do
+if toks[i].lw:find("code",1,true)then
+k=i
+break
+end
+end
+end
+if not k then return nil end
+local i=k+1
+while toks[i]and CONNECT[toks[i].lw]do
+i=i+1
+end
+if not toks[i]then return""end
+return clean:sub(toks[i].s)
+end
+local function hasSniperPhrase(text)
+if not text or text==""then return false end
+local low=normLower(stripRich(tostring(text)))
+return low:find("code",1,true)~=nil
+end
+local function isOnlyNumbersOrTimer(s)
+if not s or s==""then return true end
+if s:find(":",1,true)and s:match("%d+:%d+")then return true end
+local low=normLower(s)
+if low:match("^%d+%-%d+%-%d+$")or low:match("^%d+/%d+/%d+$")then return true end
+local c=low:gsub("%s+",""):gsub(",",""):gsub("%.","")
+if c:match("^%d+[dhms]$")or(c:gsub("%d+[dhms]","")==""and c:match("[dhms]"))then return true end
+local numPart,suf=c:match("^(%d+)([a-z]+)$")
+if numPart and suf then
+if suf=="k"or suf=="m"or suf=="b"or suf=="t"or suf=="qa"or suf=="qi"or suf=="sx"or suf=="sp"or suf=="oc"or suf=="no"or suf=="dc"then
+return true
+end
+end
+return false
+end
+local function stripPrefixes(raw)
+local s=stripRich(raw)
+if not s or s==""then return""end
+local leadName,leadRest=s:match("^%s*([%a0-9_%-]+)%s*:%s*(.*)$")
+if leadName and leadRest then
+local lowLead=normLower(leadName)
+if lowLead=="taiga"or lowLead=="mimiche"or lowLead=="admin"or lowLead=="system"or lowLead=="ai"or#lowLead>=2 then
+s=trim(leadRest)
+end
+end
+local low=normLower(s)
+local mPos=low:find("mimiche",1,true)or low:find("ai mimiche",1,true)or low:find("system",1,true)
+if mPos then
+local cPos=s:find(":",mPos,true)
+if cPos then
+s=trim(s:sub(cPos+1))
+else
+local ai1=low:find("mimiche ai",mPos,true)
+local ai2=low:find("mimicheai",mPos,true)
+local ai3=low:find("ai mimiche",mPos,true)
+if ai1 then
+s=trim(s:sub(ai1+10))
+elseif ai2 then
+s=trim(s:sub(ai2+9))
+elseif ai3 then
+s=trim(s:sub(ai3+10))
+elseif low:find("taiga",mPos,true)==mPos then
+s=trim(s:sub(mPos+5))
+else
+s=trim(s:sub(mPos+7))
+end
+end
+end
+local kIdx=normLower(s):find("usecode",1,true)or normLower(s):find("use code",1,true)
+if kIdx then
+local cPos=s:find(":",kIdx,true)
+if cPos then
+s=trim(s:sub(cPos+1))
+else
+s=trim(s:sub(kIdx+8))
+end
+end
+if s:sub(1,1)==":"then
+s=trim(s:sub(2))
+end
+s=s:gsub("%s*:%s*"," ")
+return trim(s)
+end
+local function extractQuotedCode(raw)
+local s=stripPrefixes(raw)
+if not s or s==""then return nil end
+local norm=s
+norm=norm:gsub(string.char(226,128,156),'"')
+norm=norm:gsub(string.char(226,128,157),'"')
+norm=norm:gsub(string.char(226,128,152),"'")
+norm=norm:gsub(string.char(226,128,153),"'")
+norm=norm:gsub("`","'")
+norm=norm:gsub("(%a)'([tTsSmMdD])%f[%A]","%1%2")
+norm=norm:gsub('"',"'")
+norm=norm:gsub("''+","'")
+if not norm:find("'",1,true)then
+return nil
+end
+local collected={}
+local pos=1
+while pos<=#norm do
+local q1=norm:find("'",pos,true)
+if not q1 then break end
+local q2=norm:find("'",q1+1,true)
+if q2 then
+local seg=norm:sub(q1+1,q2-1)
+seg=seg:gsub("[vV][vV]+"," "):gsub("[%p]",""):gsub("%s+","")
+if#seg>=1 and not isBannedText(seg)then
+table.insert(collected,seg:upper())
+end
+pos=q2+1
+else
+local tail=trim(norm:sub(q1+1))
+local firstWord=tail:match("^([%w_%-]+)")
+if firstWord then
+firstWord=firstWord:gsub("[vV][vV]+",""):gsub("[%p]","")
+if#firstWord>=1 and not isBannedText(firstWord)then
+table.insert(collected,firstWord:upper())
+end
+end
+break
+end
+end
+if#collected>0 then
+local joined=table.concat(collected,""):upper()
+if#joined>=1 and#joined<=50 and not isBannedText(joined)then
+return joined
+end
+end
+return nil
+end
+local WORD_OPS={
+{"arti","+"},{"topla","+"},{"eksi","-"},{"cikar","-"},
+{"carpi","*"},{"kere","*"},{"bolu","/"},{"bol","/"},{"x","*"},
+}
+local function smartSolve(raw)
+local s=stripPrefixes(raw)
+if not s or s==""then return nil end
+local low=normLower(s)
+if low:find("baskent",1,true)and(low:find("turkiye",1,true)or low:find("turkey",1,true))then return"ANKARA"end
+if low:find("hafta",1,true)and low:find("gun",1,true)and low:find("kac",1,true)then return"7"end
+if low:find("yil",1,true)and low:find("ay",1,true)and low:find("kac",1,true)then return"12"end
+if low:find("gun",1,true)and low:find("saat",1,true)and low:find("kac",1,true)then return"24"end
+if low:match("%d+:%d+:%d+")then return nil end
+if low:match("%d+%-%d+%-%d+")or low:match("%d+/%d+/%d+")then return nil end
+local expr=low
+expr=expr:gsub(",",".")
+expr=expr:gsub(string.char(195,151),"*")
+expr=expr:gsub(string.char(195,183),"/")
+for _,p in ipairs(WORD_OPS)do
+expr=expr:gsub("%s+"..p[1].."%s+",p[2])
+expr=expr:gsub("(%d)"..p[1].."(%d)","%1"..p[2].."%2")
+end
+local a,op,b=expr:match("(%d+%.?%d*)%s*([%+%-%*/%^])%s*(%d+%.?%d*)")
+if a and op and b then
+local n1,n2=tonumber(a),tonumber(b)
+if n1 and n2 then
+local r=nil
+if op=="+"then
+r=n1+n2
+elseif op=="-"then
+r=n1-n2
+elseif op=="*"then
+r=n1*n2
+elseif op=="/"and n2~=0 then
+r=n1/n2
+elseif op=="^"then
+r=n1^n2
+end
+if r then
+if math.abs(r-math.floor(r+0.5))<0.0001 then
+return tostring(math.floor(r+0.5))
+end
+return tostring(math.floor(r*100+0.5)/100)
+end
+end
+end
+return nil
+end
+local function extractVPattern(raw)
+local s=stripPrefixes(raw)
+if s==""then return nil end
+local low=normLower(s)
+if not low:find("vv",1,true)then
+return nil
+end
+local cleaned=s:gsub("[vV][vV]+"," ")
+cleaned=cleaned:gsub("[%p]"," ")
+cleaned=cleaned:gsub("%s+","")
+cleaned=trim(cleaned):upper()
+if#cleaned>=1 and#cleaned<=40 and not isOnlyNumbersOrTimer(cleaned)and not isBannedText(cleaned)then
+return cleaned
+end
+return nil
+end
+local function extractJunkCode(raw)
+local s=stripRich(raw)
+if not s or s==""then return nil end
+local leadRest=s:match("^%s*[%a0-9_%-]+%s*:%s*(.*)$")
+if leadRest then s=trim(leadRest)end
+if s==""or s:find("%s")then return nil end
+if#s<18 or#s>80 then return nil end
+local lowers=#(s:gsub("[^a-z]",""))
+local keep=s:gsub("[^A-Z0-9]","")
+if#keep<2 or#keep>24 then return nil end
+if lowers<6 or lowers<#keep then return nil end
+if isBannedText(keep)or isOnlyNumbersOrTimer(keep)then return nil end
+return keep
+end
+local function stripPunctuation(s)
+if not s or s==""then return""end
+s=s:gsub("(%a)'([tTsSmMdD])%f[%A]","%1%2")
+local a,b=s:match("^(%d+)%.(%d+)")
+if not(a and b and(a.."."..b)==s)then
+s=s:gsub("[%p]"," ")
+end
+s=s:gsub("[vV][vV]+"," ")
+s=s:gsub("%s+"," ")
+return trim(s)
+end
+local function cleanCodeText(raw)
+local s=stripPrefixes(raw)
+if isOnlyNumbersOrTimer(s)then return""end
+s=stripPunctuation(s)
+if isOnlyNumbersOrTimer(s)then return""end
+return s:upper()
+end
+local function isScreenAnnouncementBanner(el)
+local ok,res=pcall(function()
+if not el or not el.Parent or ours(el)then return false end
+if not el:IsA("TextLabel")then return false end
+if not el.Visible or el.TextTransparency>=0.9 then return false end
+local open=(not S.sent)and os.clock()<S.openUntil
+local tb=el.TextBounds
+if tb.X<(open and 3 or 6)or tb.Y<(open and 8 or 12)then return false end
+local sz=el.AbsoluteSize
+if sz.X<(open and 10 or 40)or sz.Y<(open and 10 or 18)then return false end
+local cam=workspace.CurrentCamera
+if not cam then return false end
+local vp=cam.ViewportSize
+if vp.X<=0 or vp.Y<=0 then return false end
+local pos=el.AbsolutePosition
+local centerX=pos.X+(sz.X*0.5)
+local centerY=pos.Y+(sz.Y*0.5)
+if centerX<vp.X*0.15 or centerX>vp.X*0.85 then return false end
+if centerY<vp.Y*-0.3 or centerY>vp.Y*0.75 then return false end
+local cur=el.Parent
+local foundGui=false
+while cur and cur~=pg and cur~=game do
+local nm=normLower(cur.Name)
+if nm:find("effect",1,true)
+or nm:find("weather",1,true)
+or nm:find("event",1,true)
+or nm:find("mutat",1,true)
+or nm:find("buff",1,true)
+or nm:find("boost",1,true)
+or nm:find("chat",1,true)
+or nm:find("bubble",1,true)then
+return false
+end
+if cur:IsA("BillboardGui")or cur:IsA("SurfaceGui")then
+return false
+elseif cur:IsA("ScreenGui")then
+if not cur.Enabled then return false end
+foundGui=true
+break
+elseif cur:IsA("CanvasGroup")then
+if not cur.Visible or cur.GroupTransparency>=0.6 then return false end
+elseif cur:IsA("GuiObject")then
+if not cur.Visible then return false end
+end
+local sc=cur:FindFirstChildOfClass("UIScale")
+if sc and sc.Scale<=0.3 then
+return false
+end
+cur=cur.Parent
+end
+return foundGui
+end)
+return ok and res==true
+end
+
+local function addFeedRow(tag, code, direct)
+    orderCounter = orderCounter + 1
+    S.rowCount = S.rowCount + 1
+    local upperCode = tostring(code or ""):upper()
+
+    local row = create("TextButton", {
+        LayoutOrder = orderCounter,
+        Size = UDim2.new(1, 0, 0, 32),
+        BackgroundColor3 = THEME.panel2,
+        Text = "",
+        AutoButtonColor = false,
+        BorderSizePixel = 0,
+    }, scroll)
+    corner(row, 8)
+    stroke(row, THEME.acc, 1, 0.5)
+
+    local lbl = label("#" .. orderCounter .. " " .. tag .. upperCode, 11, THEME.txt, FONT_BOLD,
+        Enum.TextXAlignment.Left, row)
+    lbl.Size = UDim2.new(1, -40, 1, 0)
+    lbl.Position = UDim2.fromOffset(10, 0)
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+
+    local x = createButton("X", row)
+    x.Size = UDim2.fromOffset(24, 22)
+    x.Position = UDim2.new(1, -30, 0.5, -11)
+    x.TextSize = 11
+    x.TextColor3 = THEME.err
+    x.MouseButton1Click:Connect(function()
+        S.rowCount = math.max(0, S.rowCount - 1)
+        row:Destroy()
+    end)
+
+    row.MouseButton1Click:Connect(function()
+        row.BackgroundColor3 = THEME.panel
+        if direct then
+            applyDirectCode(upperCode)
+        else
+            applyCode(upperCode)
+        end
+    end)
+
+    if S.rowCount > S.maxRows then
+        local oldest, minOrd = nil, math.huge
+        for _, c in ipairs(scroll:GetChildren()) do
+            if c:IsA("TextButton") and c.LayoutOrder < minOrd then
+                minOrd = c.LayoutOrder
+                oldest = c
+            end
+        end
+        if oldest then
+            oldest:Destroy()
+            S.rowCount = S.rowCount - 1
+        end
+    end
+
+    task.defer(function()
+        if scroll and scroll.Parent then
+            scroll.CanvasPosition = Vector2.new(0, 99999)
+        end
+    end)
+end
+
+local function fixCase(code)
+return tostring(code or""):upper()
+end
+local function applyPart(code)
+local up=tostring(code or""):upper()
+if up==""or isBannedText(up)then return end
+addFeedRow("[PART] ",up,false)
+applyCode(up)
+end
+local QUEUE_GAP=0.1
+local codeQueue={}
+local queueRunning=false
+local function runQueue()
+if queueRunning then return end
+queueRunning=true
+task.spawn(function()
+while#codeQueue>0 do
+local code=table.remove(codeQueue,1):upper()
+applyDirectCode(code)
+local waited=0
+while waited<QUEUE_GAP do
+task.wait(0.02)
+waited=waited+0.02
+end
+end
+queueRunning=false
+end)
+end
+local function queueDirect(code)
+local upperCode=tostring(code or""):upper()
+if upperCode==""then return end
+for _,c in ipairs(codeQueue)do
+if c==upperCode then return end
+end
+codeQueue[#codeQueue+1]=upperCode
+runQueue()
+end
+local BARE_SKIP={
+welcome=true,update=true,maintenance=true,shutdown=true,restart=true,restarting=true,
+event=true,started=true,ended=true,sale=true,discount=true,spawned=true,spawning=true,
+loading=true,please=true,wait=true,error=true,
+}
+local function looksLikeSingleWordCode(w,codeOpen)
+local minLen=codeOpen and 1 or 3
+if#w<minLen or#w>32 then return false end
+if not w:match("^[%w_-]+$")then return false end
+local low=normLower(w)
+if BARE_SKIP[low]or isBannedText(low)then return false end
+if isOnlyNumbersOrTimer(w)then return false end
+return true
+end
+local function addTailWords(tail)
+local count=0
+for _ in tail:gmatch("%S+")do count=count+1 end
+if count>6 then return end
+S.holdSubmit=true
+for tok in tail:gmatch("%S+")do
+if#S.parts>=8 then break end
+local dj=extractJunkCode(tok)
+if dj then
+applyPart(dj)
+else
+for word in tok:gmatch("[%w_-]+")do
+if#S.parts>=8 then break end
+if not FILLER[word:lower()]and not isBannedText(word)then
+applyPart(word:upper())
+end
+end
+end
+end
+S.holdSubmit=false
+if#S.parts>0 and onCodeWritten then onCodeWritten(false)end
+end
+S.pending=S.pending or{}
+local function pushPending(t)
+t=tostring(t or""):upper()
+if t==""then return end
+local now=os.clock()
+for _,e in ipairs(S.pending)do
+if e.t==t and now-e.at<1 then return end
+end
+S.pending[#S.pending+1]={t=t,at=now}
+if#S.pending>6 then table.remove(S.pending,1)end
+end
+local DURATION_UNITS={"s","m","h","d","sn","dk","sec","secs","second","seconds","min","mins","minute","minutes","hr","hrs","hour","hours","saniye","dakika","saat","gun"}
+local function isDurationToken(tok)
+local num,unit=normLower(tok):match("^(%d+)([a-z]+)$")
+if not num then return false end
+for _,u in ipairs(DURATION_UNITS)do
+if unit==u then return true end
+end
+return false
+end
+-- true if the text is a clock / timer / countdown (12:30, 01:05:09, 5m 30s, 2 hours ...)
+local function isTimeText(raw)
+local s=stripRich(tostring(raw or""))
+if s==""then return false end
+if s:match("%d+%s*:%s*%d%d")then return true end
+local toks={}
+for t in s:gmatch("%S+")do toks[#toks+1]=t end
+local nums,durs,others=0,0,0
+for i,t in ipairs(toks)do
+local c=t:gsub("[%p]","")
+if c:match("^%d+$")then
+nums=nums+1
+elseif isDurationToken(c)then
+durs=durs+1
+elseif c~=""then
+local low=normLower(c)
+local isUnit=false
+for _,u in ipairs(DURATION_UNITS)do
+if low==u then isUnit=true break end
+end
+if isUnit then durs=durs+1 else others=others+1 end
+end
+end
+if durs>0 and others==0 then return true end
+return false
+end
+-- [PATCH] Oylama (poll) metinlerini kod sanma: "...? (44s)" gibi geri sayimli sorular, EVET/HAYIR
+S.pollWords={yes=true,no=true,evet=true,hayir=true,["hayır"]=true}
+function S.isPollText(raw)
+local s=stripRich(tostring(raw or""))
+if s==""then return false end
+if s:find("%?%s*[%(%[]%s*%d+%s*[sS]%s*[%)%]]")then return true end
+if s:find("^%s*[Vv][Oo][Tt][Ee]%f[%A]")and s:find("[%(%[]%s*%d+%s*[sS]%s*[%)%]]")then return true end
+return S.pollWords[normLower(s)]==true
+end
+function S.inPollGui(el)
+local cur=el and el.Parent
+local n=0
+while cur and cur~=pg and cur~=game and n<8 do
+local nm=normLower(cur.Name)
+if nm:find("poll",1,true)or nm:find("vote",1,true)or nm:find("oylama",1,true)then return true end
+cur=cur.Parent
+n=n+1
+end
+return false
+end
+-- [PATCH] Oyuncu adi / siralama (leaderboard) metinlerini kod sanma
+local RANK_ANCESTOR_TOKENS={"leaderboard","scoreboard","ranking","rank","podium","playerlist","player_list","standings","toplist","topplayers","top10","top50","top100","siralama","liderlik","livefeed","feed","recentdrop","lucky","hatch","activity","history"}
+local function isRankText(t)
+t=stripRich(tostring(t or""))
+if t:match("^#%s*%d+$")or t:match("^%d+%s*[%.%)]$")then return true end
+local l=normLower(t)
+return l:match("^%d+(st)$")~=nil or l:match("^%d+(nd)$")~=nil or l:match("^%d+(rd)$")~=nil or l:match("^%d+(th)$")~=nil
+end
+local function isPlayerNameText(s)
+s=stripRich(tostring(s or""))
+if s==""then return false end
+local low=normLower(s):gsub("^@",""):gsub("%s+","")
+if low==""then return false end
+if low=="taiga"or low=="new"or low=="admin"then return false end
+if isRankText(s)then return true end
+for _,p in ipairs(Players:GetPlayers())do
+if normLower(p.Name)==low or normLower(p.DisplayName):gsub("%s+","")==low then return true end
+end
+return false
+end
+local function isRankingElement(el)
+local ok,res=pcall(function()
+local cur=el
+local depth=0
+while cur and cur~=game do
+if cur:IsA("ScreenGui")then break end
+local nm=normLower(cur.Name)
+for _,tok in ipairs(RANK_ANCESTOR_TOKENS)do
+if nm:find(tok,1,true)then return true end
+end
+if depth<=3 and cur~=el then
+local listed=cur.Parent and(cur.Parent:FindFirstChildOfClass("UIListLayout")or cur.Parent:FindFirstChildOfClass("UIGridLayout"))~=nil
+for _,c in ipairs(cur:GetChildren())do
+if c:IsA("ImageLabel")or c:IsA("ImageButton")then
+local img=tostring(c.Image or"")
+if img:find("rbxthumb",1,true)and(img:find("AvatarHeadShot",1,true)or img:find("Avatar",1,true))then return true end
+if img:find("headshot",1,true)or img:find("Thumbs",1,true)then return true end
+elseif c:IsA("TextLabel")and c~=el then
+if isRankText(c.Text)then return true end
+if listed and stripRich(c.Text):match("^%d[%d,%.]*$")then return true end
+end
+end
+end
+cur=cur.Parent
+depth=depth+1
+end
+return false
+end)
+return ok and res==true
+end
+-- [PATCH] Canli akis: oyuncularin sansina gelen pet/brainrot isimlerini kod sanma
+local petNames,petCompact,petBuilt={}, {}, false
+local function buildPetNames()
+if petBuilt then return end
+petBuilt=true
+pcall(function()
+local shared=ReplicatedStorage:FindFirstChild("Shared")
+if not shared then return end
+for _,m in ipairs(shared:GetChildren())do
+if m:IsA("ModuleScript")then
+local ok,mod=pcall(require,m)
+if ok and type(mod)=="table"then
+for k,v in pairs(mod)do
+local function add(x)
+if type(x)~="string"or#x<4 then return end
+local l=normLower(x)
+petCompact[l:gsub("[^%w]","")]=true
+if#l>=5 and not table.find(petNames,l)then petNames[#petNames+1]=l end
+end
+if type(v)=="table"then
+local ok2,dn=pcall(rawget,v,"DisplayName")
+if type(k)=="string"and type(dn)=="string"then add(k)end
+if ok2 then add(dn)end
+end
+end
+end
+end
+end
+end)
+end
+local FEED_VERBS={" got "," hatched "," found "," unlocked "," obtained "," pulled "," rolled "," stole "," bought "," caught "," received "," lucky "," just "," won "," opened "," dropped "}
+local function isFeedText(raw,exactToo)
+buildPetNames()
+local t=stripRich(tostring(raw or""))
+if t==""then return false end
+local l=normLower(t)
+local compact=l:gsub("[^%w]","")
+if exactToo and petCompact[compact]then return true end
+local padded=" "..l.." "
+local hasPlayer=false
+for _,p in ipairs(Players:GetPlayers())do
+local n=normLower(p.Name)
+if#n>=3 and padded:find(n,1,true)then hasPlayer=true break end
+local d=normLower(p.DisplayName)
+if#d>=3 and padded:find(d,1,true)then hasPlayer=true break end
+end
+local hasVerb=false
+for _,v in ipairs(FEED_VERBS)do
+if padded:find(v,1,true)then hasVerb=true break end
+end
+if hasPlayer and hasVerb then return true end
+if hasVerb then
+for _,n in ipairs(petNames)do
+if padded:find(n,1,true)then return true end
+end
+end
+return false
+end
+-- [PATCH] Sadece "Taiga:" etiketi (dis) yok sayilir, iki noktadan sonrasi (ic) islenir
+local function stripAdminLabel(raw)
+local s=stripRich(tostring(raw or""))
+if s==""then return raw end
+s=s:gsub(string.char(239,188,154),":")
+do
+local before=s
+s=s:gsub("[Tt][Aa][Ii][Gg][Aa]%s*%]?%s*:","")
+if s~=before then
+s=trim(s)
+if s==""then return ""end
+end
+end
+local _,e=s:lower():find("^%s*%[?%s*taiga%s*%]?%s*:%s*")
+if e then return s:sub(e+1)end
+-- genel kural: "ADMIN:", "SHSH:" gibi "Ad:" etiketi atilir, iki noktadan sonrasi islenir
+if s:match("^%s*:+%s*$")then return ""end
+local label,rest=s:match("^%s*%[?([^:%[%]]-)%]?%s*:%s*(.-)%s*$")
+if label and rest then
+label=label:gsub("^%s+",""):gsub("%s+$","")
+local words=0
+for _ in label:gmatch("%S+")do words=words+1 end
+local ll=normLower(label)
+local isTrigger=hasSniperPhrase(label..":")or hasSniperPhrase(label)
+or ll=="code"or ll=="codes"or ll=="kod"or ll=="kodlar"or ll=="usecode"or ll=="use code"
+if label~=""and#label<=32 and words<=3 and label:find("%a")and not isTrigger then
+if rest==""then return ""end
+return rest
+end
+end
+return raw
+end
+local function addFeedItem(rawText)
+if not S.unlocked then return end
+rawText=stripAdminLabel(rawText)
+S.detectedAt=os.clock()
+if not rawText or rawText==""or#rawText>160 then return end
+if S.isPollText(rawText)then return end
+if isTimeText(rawText)then return end
+if isPlayerNameText(rawText)then return end
+if(not hasSniperPhrase(rawText))and isFeedText(rawText,false)then return end
+if isBannedText(rawText)and triggerTail(rawText)==nil then return end
+local lowRaw=normLower(stripRich(rawText))
+if isResultText(lowRaw)then return end
+local sniperHit=hasSniperPhrase(rawText)
+if(not sniperHit)and lowRaw:find("spawn",1,true)then
+S.openUntil=0
+return
+end
+for _,p in ipairs({"out of stock","sold out","no more codes","ran out"})do
+if lowRaw:find(p,1,true)then
+S.openUntil=0
+setStatus("OUT OF STOCK")
+return
+end
+end
+local junkCode=extractJunkCode(rawText)
+if junkCode then
+local jKey="j_"..normLower(junkCode)
+local nowJ=os.clock()
+if not S.seen[jKey]or nowJ-S.seen[jKey]>=2.5 then
+S.seen[jKey]=nowJ
+addFeedRow("[CLEAN] ",junkCode,true)
+if S.autoAdd then queueDirect(fixCase(junkCode))end
+end
+return
+end
+local directV=extractVPattern(rawText)
+if directV then
+local vKey="v_"..normLower(directV)
+local now=os.clock()
+if not S.seen[vKey]or now-S.seen[vKey]>=2.5 then
+S.seen[vKey]=now
+addFeedRow("[VV] ",directV,true)
+if S.autoAdd then queueDirect(fixCase(directV))end
+end
+return
+end
+local quotedCode=extractQuotedCode(rawText)
+local mathAns=(not quotedCode)and smartSolve(rawText)or nil
+local aiAns=quotedCode or mathAns
+if aiAns then
+local aKey="a_"..normLower(aiAns)
+local now=os.clock()
+if S.seen[aKey]and now-S.seen[aKey]<2.5 then return end
+S.seen[aKey]=now
+addFeedRow(quotedCode and"[QUOTE] "or"[AI] ",aiAns,true)
+if S.autoAdd then queueDirect(fixCase(aiAns))end
+return
+end
+local tKey="t_"..lowRaw
+local now=os.clock()
+local dupWindow=((not S.sent)and now<S.openUntil)and 0.5 or 2.5
+if S.seen[tKey]and now-S.seen[tKey]<dupWindow then return end
+S.seen[tKey]=now
+local tail=triggerTail(rawText)
+do
+local one=trim(stripRich(rawText)):match("^[%w_%-]+$")
+if one then
+local l=one:lower()
+if l~="code"and l~="codes"then tail=nil end
+end
+end
+if tail~=nil and(not S.sent)and os.clock()<S.openUntil and#S.parts>0
+and(os.clock()-(S.lastPartAt or 0))<8 then
+S.openUntil=os.clock()+90
+if S.autoAdd and tail~=""then addTailWords(tail)end
+setStatus("CONTINUE: "..S.merged:sub(1,24))
+return
+end
+if tail~=nil then
+table.clear(S.parts)
+S.merged=""
+S.sent=false
+S.openUntil=os.clock()+90
+bufLbl.Text="CODE (0): Trigger heard..."
+do
+local now2=os.clock()
+local keep={}
+for _,e in ipairs(S.pending or{})do
+if now2-e.at<=3 then keep[#keep+1]=e.t end
+end
+S.pending={}
+if S.autoAdd and#keep>0 then
+S.holdSubmit=true
+for _,t in ipairs(keep)do
+if#S.parts<8 then applyCode(t)end
+end
+S.holdSubmit=false
+end
+end
+setStatus(tail~=""and("HEARD: "..tail:sub(1,24))or"WAITING PARTS")
+if S.autoAdd and tail~=""then addTailWords(tail)end
+if sniperHit and tail~=""and S.autoAdd and S.autoSubmit and(not S.manual)and#S.parts>0 then
+submitNow()
+end
+return
+end
+local finalCode=cleanCodeText(rawText)
+local codeOpen=(not S.sent)and os.clock()<S.openUntil
+if finalCode~=""and#finalCode<=64 and finalCode:find(" ",1,true)then
+local words={}
+for w in finalCode:gmatch("%S+")do words[#words+1]=w end
+if#words>=2 and#words<=6 then
+local allOk,hasDigit=true,false
+for _,w in ipairs(words)do
+if not w:match("^[%w_-]+$")or#w>16 or isBannedText(w)then
+allOk=false
+break
+end
+if w:find("%d")then hasDigit=true end
+end
+local joined=table.concat(words,"")
+if allOk and(codeOpen or hasDigit)and not isOnlyNumbersOrTimer(joined)then
+local mKey="m_"..normLower(joined)
+if S.seen[mKey]and now-S.seen[mKey]<1.5 then return end
+S.seen[mKey]=now
+if codeOpen then
+if not S.autoAdd then addFeedRow("[PART] ",joined,false)end
+if S.autoAdd then
+S.holdSubmit=true
+for _,w in ipairs(words)do
+if#S.parts<8 and not FILLER[w:lower()]then applyPart(w:upper())end
+end
+S.holdSubmit=false
+if#S.parts>0 and onCodeWritten then onCodeWritten(false)end
+end
+else
+addFeedRow("[CODE] ",joined,true)
+if S.autoAdd then queueDirect(joined:upper())end
+end
+return
+end
+end
+end
+if finalCode==""or finalCode:find(" ",1,true)then return end
+if#finalCode>32 then return end
+if isBannedText(finalCode)or isOnlyNumbersOrTimer(finalCode)then return end
+if(not codeOpen)and#finalCode>=1 and#finalCode<3 and finalCode:match("^[%w_-]+$")
+and not isBannedText(finalCode)and not isOnlyNumbersOrTimer(finalCode)then
+pushPending(finalCode)
+addFeedRow("[PART] ",finalCode,false)
+return
+end
+if looksLikeSingleWordCode(finalCode,codeOpen)then
+if codeOpen and#S.parts<8 then
+local pKey="p_"..#S.parts.."_"..normLower(finalCode)
+if S.seen[pKey]and now-S.seen[pKey]<0.8 then return end
+S.seen[pKey]=now
+addFeedRow("[PART] ",finalCode,false)
+if S.autoAdd then
+applyCode(finalCode:upper())
+end
+return
+end
+local bKey="b_"..normLower(finalCode)
+local nowB=os.clock()
+if S.seen[bKey]and nowB-S.seen[bKey]<2.5 then return end
+S.seen[bKey]=nowB
+addFeedRow("[CODE] ",finalCode,true)
+if S.autoAdd then
+queueDirect(finalCode:upper())
+end
+return
+end
+addFeedRow("[BANNER] ",finalCode,false)
+if S.autoAdd and codeOpen and#S.parts<8 then
+applyCode(finalCode:upper())
+end
+end
+local function hasColonNeighbor(el)
+local ok,res=pcall(function()
+if not el or not el.Parent then return false end
+local t=stripRich(el.Text or"")
+if t:match(":%s*$")then return true end
+for _,sib in ipairs(el.Parent:GetChildren())do
+if sib~=el and sib:IsA("TextLabel")then
+local st=stripRich(sib.Text or"")
+if st:match("^%s*:")then return true end
+end
+end
+if el.Parent:IsA("TextLabel")then
+local pt=stripRich(el.Parent.Text or""):lower()
+if pt:find("taiga%s*:")then return true end
+end
+return false
+end)
+return ok and res==true
+end
+local function rememberPendingShort(el,raw)
+if S.openUntil and os.clock()<S.openUntil and not S.sent then return end
+if not el or not el.Parent or ours(el)or not el.Visible or el.TextTransparency>=0.9 then return end
+local ok,shown=pcall(function()return el.ContentText~=""and el.ContentText or el.Text end)
+local s=stripRich(ok and shown or raw)
+if#s<1 or#s>32 or not s:match("^[%w_%-]+$")then return end
+if hasSniperPhrase(s)or isBannedText(s)or isOnlyNumbersOrTimer(s)then return end
+local low=normLower(s)
+if low=="code"or low=="codes"then return end
+if S.isPollText(s)or S.inPollGui(el)then return end
+if isPlayerNameText(s)or isFeedText(s,true)or isRankingElement(el)or hasColonNeighbor(el)then return end
+local cam=workspace.CurrentCamera
+if not cam then return end
+local vp=cam.ViewportSize
+local pos,sz=el.AbsolutePosition,el.AbsoluteSize
+local cx,cy=pos.X+sz.X*0.5,pos.Y+sz.Y*0.5
+if vp.X<=0 or vp.Y<=0 then return end
+if cx<vp.X*0.15 or cx>vp.X*0.85 or cy<vp.Y*-0.3 or cy>vp.Y*0.75 then return end
+pushPending(s)
+end
+local function inspectNewElement(el,existing)
+if not el or not el.Parent or ours(el)then return end
+if not el:IsA("TextLabel")then return end
+local lastTxt=nil
+local function check()
+if not S.unlocked or not S.saintBanner or not el.Parent then return end
+local raw=el.Text
+if raw==""then
+lastTxt=nil
+return
+end
+if raw==lastTxt then
+if el.TextTransparency>=0.95 or not el.Visible then lastTxt=nil end
+return
+end
+if S.isPollText(raw)or(not hasSniperPhrase(raw)and S.inPollGui(el))then
+lastTxt=raw
+return
+end
+local sniperLabel=hasSniperPhrase(raw)and el.Visible and el.TextTransparency<0.95
+if not sniperLabel and isRankingElement(el)then return end
+if not sniperLabel and not isScreenAnnouncementBanner(el)then
+pcall(rememberPendingShort,el,raw)
+return
+end
+local ok,shown=pcall(function()return el.ContentText~=""and el.ContentText or el.Text end)
+local s=stripRich(ok and shown or raw)
+if s==""then return end
+lastTxt=raw
+if hasSniperPhrase(s)then S.trigUser=nil end
+addFeedItem(s)
+end
+if existing then
+lastTxt=el.Text
+else
+task.defer(check)
+end
+local queued=false
+local function checkSoon()
+if queued then return end
+queued=true
+task.delay(0.05,function()
+queued=false
+check()
+end)
+end
+local conns={
+el:GetPropertyChangedSignal("Text"):Connect(check),
+el:GetPropertyChangedSignal("Visible"):Connect(check),
+el:GetPropertyChangedSignal("TextTransparency"):Connect(checkSoon),
+el:GetPropertyChangedSignal("AbsoluteSize"):Connect(checkSoon),
+}
+el.Destroying:Once(function()
+for _,c in ipairs(conns)do c:Disconnect()end
+end)
+end
+do
+local existing=pg:GetDescendants()
+conns[#conns+1]=pg.DescendantAdded:Connect(function(el)
+if el:IsA("TextLabel")then
+inspectNewElement(el,false)
+end
+end)
+task.spawn(function()
+local n=0
+for _,el in ipairs(existing)do
+if el:IsA("TextLabel")then
+pcall(inspectNewElement,el,true)
+n=n+1
+if n%40==0 then task.wait()end
+end
+end
+end)
+end
+pcall(function()
+conns[#conns+1]=C.MessageReceived:Connect(function(m)
+if not S.unlocked or not S.saintChat then return end
+local msgText=m.Text or""
+local prefixText=m.PrefixText or""
+local full=trim(prefixText.." "..msgText)
+if full~=""then
+local low=normLower(full)
+local isAdmin=low:find("taiga",1,true)or low:find("mimiche",1,true)or low:find("admin",1,true)
+or low:find("kod:",1,true)or low:find("code:",1,true)or msgText:find(":",1,true)
+or extractQuotedCode(msgText)~=nil or smartSolve(msgText)~=nil
+if isAdmin then
+addFeedItem(msgText~=""and msgText or full)
+end
+end
+end)
+end)
+
+S.process = addFeedItem
+
+-- local on-screen announcement (used by the TEST window)
+do
+    local old = pg:FindFirstChild("LocalAnnounceGui")
+    if old then old:Destroy() end
+
+    local function mk(class, parent, props)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        o.Parent = parent
+        return o
+    end
+
+    local G = mk("ScreenGui", pg, { Name = "LocalAnnounceGui", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 100 })
+    local rows = {}
+    local function lay()
+        for i, r in ipairs(rows) do
+            r.Position = UDim2.new(0, 0, 0.07, (i - 1) * (r.Size.Y.Offset + 6))
+        end
+    end
+    _G.LocalAnnounce = function(text, sec)
+        text = tostring(text or "")
+        if text == "" then return end
+        local cam = workspace.CurrentCamera
+        local ts = math.clamp(math.floor((cam and cam.ViewportSize.Y or 800) * 0.06), 28, 64)
+        local row = mk("Frame", G, { Size = UDim2.new(1, 0, 0, math.floor(ts * 1.45)), BackgroundTransparency = 1 })
+        mk("UIListLayout", row, {
+            FillDirection = Enum.FillDirection.Horizontal,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        })
+        mk("TextLabel", row, {
+            BackgroundTransparency = 1,
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 1, 0),
+            TextColor3 = Color3.new(1, 1, 1),
+            TextStrokeTransparency = 0,
+            Font = Enum.Font.GothamBold,
+            TextSize = ts,
+            Text = text,
+        })
+        rows[#rows + 1] = row
+        if #rows > 4 then table.remove(rows, 1):Destroy() end
+        lay()
+        task.delay(sec or 5, function()
+            local i = table.find(rows, row)
+            if i then table.remove(rows, i) end
+            row:Destroy()
+            lay()
+        end)
+    end
+    S.announceGui = G
+end
+
+setStatus("ready - waiting for admin", "idle")
+end
+
+
+-- ============================================================
+-- TAIGA outer dock: compact launcher synced with the main hub
+-- ============================================================
+local Dock
+do
+    local items = {
+        { key = "HUB",  text = "MENU", w = 56 },
+        { key = "TEST", text = "TEST", w = 56 },
+    }
+    local PAD, GAP, HEIGHT = 8, 5, 40
+    local total = PAD * 2 + 30 + GAP + (#items - 1) * GAP
+    for _, it in ipairs(items) do total = total + it.w end
+
+    Dock = create("Frame", {
+        Name = "TAIGADock",
+        Size = UDim2.fromOffset(total, HEIGHT),
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 10),
+        BackgroundColor3 = THEME.bg,
+        BorderSizePixel = 0,
+        Active = true,
+    }, ScreenGui)
+    corner(Dock, 12)
+    gradient(Dock, Color3.fromRGB(20, 12, 30), Color3.fromRGB(8, 6, 11), 90)
+    stroke(Dock, THEME.acc, 1.5, 0.45)
+
+    local dockBg = create("ImageLabel", {
+        Name = "MarbleImage",
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ScaleType = Enum.ScaleType.Crop,
+        ZIndex = 0,
+    }, Dock)
+    corner(dockBg, 12)
+    UI.applyMarble(dockBg)
+    corner(create("Frame", {
+        Size = UDim2.new(1, 0, 1, 0),
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 0.88,
+        BorderSizePixel = 0,
+        ZIndex = 0,
+    }, Dock), 12)
+
+    local handle = create("ImageLabel", {
+        Size = UDim2.fromOffset(24, 24),
+        Position = UDim2.fromOffset(PAD, 8),
+        BackgroundColor3 = THEME.panel2,
+        BorderSizePixel = 0,
+        Image = "rbxthumb://type=Asset&id=70392064000527&w=150&h=150",
+        Active = true,
+    }, Dock)
+    corner(handle, 12)
+    stroke(handle, THEME.acc, 1.5, 0.2)
+    makeDraggable(handle, Dock)
+
+    local buttons = {}
+    local x = PAD + 30 + GAP
+    for _, it in ipairs(items) do
+        local b = createButton(it.text, Dock)
+        b.Size = UDim2.fromOffset(it.w, 24)
+        b.Position = UDim2.fromOffset(x, 8)
+        b.TextSize = 10
+        buttons[it.key] = b
+        x = x + it.w + GAP
+    end
+
+    local function toggleWindow(win)
+        if win.Visible then
+            win.Visible = false
+            return
+        end
+        if touchOnly then
+            win.Position = UDim2.new(0.5, -math.floor(win.AbsoluteSize.X / 2), 0.5,
+                -math.floor(win.AbsoluteSize.Y / 2))
+        else
+            local p = Main.Position
+            win.Position = UDim2.new(p.X.Scale, p.X.Offset - win.AbsoluteSize.X - 10, p.Y.Scale, p.Y.Offset)
+        end
+        win.Visible = true
+    end
+
+    buttons.HUB.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
+    buttons.TEST.MouseButton1Click:Connect(function() toggleWindow(testWindow) end)
+
+    task.spawn(function()
+        while Dock.Parent do
+            local function mark(name, on)
+                buttons[name].TextColor3 = on and THEME.acc or THEME.txt
+            end
+            mark("HUB", Main.Visible)
+            mark("TEST", testWindow.Visible)
+            task.wait(0.2)
+        end
+    end)
+end
+
+-- ============================================================
+-- init
+-- ============================================================
+do
+    local connections = {}
+
+    -- RightShift: show/hide main hub, RightControl: show/hide dock
+    connections[#connections + 1] = UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or not S.unlocked then return end
+        if input.KeyCode == Enum.KeyCode.RightShift then
+            Main.Visible = not Main.Visible
+        elseif input.KeyCode == Enum.KeyCode.RightControl then
+            Dock.Visible = not Dock.Visible
+        end
+    end)
+
+    if getgenv then
+        getgenv().TAIGAAnnounce = function(text) if S.process then S.process(tostring(text or "")) end end
+        getgenv().TAIGAStatus   = function() return statusLabel.Text end
+        getgenv().StopTAIGA = function()
+            S.unlocked = false
+            if stopAutoBuy then pcall(stopAutoBuy) end
+            for _, c in ipairs(connections) do
+                pcall(function() c:Disconnect() end)
+            end
+            for _, c in ipairs(S.conns) do
+                pcall(function() c:Disconnect() end)
+            end
+            connections = {}
+            if S.announceGui then pcall(function() S.announceGui:Destroy() end) end
+            if ScreenGui then ScreenGui:Destroy() end
+        end
+        getgenv().TAIGAUnblockEvents = function()
+            if not eventBlock.ready then return false, eventBlock.why end
+            return eventBlock.Unblock()
+        end
+    end
+end
+
